@@ -11,18 +11,17 @@ import {
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 
+type AuthResult = {
+  error: string | null;
+  requiresEmailConfirmation?: boolean;
+};
+
 type AuthContextType = {
   user: User | null;
   session: Session | null;
   loading: boolean;
-  signUp: (
-    email: string,
-    password: string
-  ) => Promise<{ error: string | null }>;
-  signIn: (
-    email: string,
-    password: string
-  ) => Promise<{ error: string | null }>;
+  signUp: (email: string, password: string) => Promise<AuthResult>;
+  signIn: (email: string, password: string) => Promise<AuthResult>;
   signOut: () => Promise<{ error: string | null }>;
 };
 
@@ -54,21 +53,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signUp = useCallback(async (email: string, password: string) => {
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-    });
+    try {
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+      });
 
-    return { error: error?.message ?? null };
+      if (error) {
+        return { error: error.message };
+      }
+
+      return {
+        error: null,
+        requiresEmailConfirmation: Boolean(data.user && !data.session),
+      };
+    } catch {
+      return {
+        error: "We couldn't create your account right now. Please try again.",
+      };
+    }
   }, []);
 
   const signIn = useCallback(async (email: string, password: string) => {
-    const { error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
 
-    return { error: error?.message ?? null };
+      return { error: error?.message ?? null };
+    } catch {
+      return {
+        error: "We couldn't sign you in right now. Please try again.",
+      };
+    }
   }, []);
 
   const signOut = useCallback(async () => {
