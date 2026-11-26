@@ -14,21 +14,73 @@ export default function LoginPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  function validateCredentials() {
+    if (!email.trim()) {
+      setMessage("Enter your email address.");
+      return false;
+    }
+
+    if (!password) {
+      setMessage("Enter your password.");
+      return false;
+    }
+
+    if (password.length < 6) {
+      setMessage("Password must be at least 6 characters.");
+      return false;
+    }
+
+    return true;
+  }
+
   async function handleSignUp() {
-    setSubmitting(true);
     setMessage(null);
-    const { error } = await signUp(email, password);
-    if (error) setMessage(error);
-    else router.push("/");
+
+    if (!validateCredentials()) return;
+
+    setSubmitting(true);
+    const { error, requiresEmailConfirmation } = await signUp(
+      email.trim(),
+      password
+    );
+
+    if (error) {
+      setMessage(error);
+    } else if (requiresEmailConfirmation) {
+      setMessage(
+        "Account created. Check your email and confirm your account before signing in."
+      );
+    } else {
+      router.push("/");
+      router.refresh();
+    }
+
     setSubmitting(false);
   }
 
   async function handleSignIn() {
-    setSubmitting(true);
     setMessage(null);
-    const { error } = await signIn(email, password);
-    if (error) setMessage(error);
-    else router.push("/");
+
+    if (!validateCredentials()) return;
+
+    setSubmitting(true);
+    const { error } = await signIn(email.trim(), password);
+
+    if (error) {
+      if (error.toLowerCase().includes("email not confirmed")) {
+        setMessage(
+          "Your account exists, but your email still needs to be confirmed before you can sign in."
+        );
+      } else if (error.toLowerCase().includes("invalid login credentials")) {
+        setMessage("Incorrect email or password. Please try again.");
+      } else {
+        setMessage(error);
+      }
+    } else {
+      router.push("/");
+      router.refresh();
+    }
+
     setSubmitting(false);
   }
 
@@ -129,6 +181,10 @@ export default function LoginPage() {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleSignIn();
+                }}
+                autoComplete="email"
                 className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-100"
                 placeholder="you@example.com"
               />
@@ -140,6 +196,10 @@ export default function LoginPage() {
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleSignIn();
+                }}
+                autoComplete="current-password"
                 className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-100"
                 placeholder="Enter your password"
               />
