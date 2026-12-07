@@ -5,7 +5,7 @@ import WorkspaceNav from "@/components/WorkspaceNav";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import RequireAuth from "@/components/RequireAuth";
-import { supabase } from "@/lib/supabase";
+import {api} from "@/lib/workspace-client";
 import { useAuth } from "@/context/AuthContext";
 
 type Project = {
@@ -27,13 +27,14 @@ type Signal = {
   signal_date: string;
 };
 
-type ProjectWithSignal = Project & {
-  latest_signal: string;
-};
+type ProjectWithSignal = Project & {latest_signal:string;href:string;pursuit_status:string;reviewed_at:string;next_action?:string};
+type Review={id:string;project_name:string;company_name:string;location:string;project_type:string;likely_stage:string;project_status:string;decision:string;matched_project_id:string|null;merged_into_review_id:string|null;pursuit_status:string;reviewed_at:string;trigger_type:string;recommended_next_action:string};
+type Pursuit={project_id:string;pursuit_status:string};
 
 export default function Home() {
   const { user } = useAuth();
-  const [pipelineCount, setPipelineCount] = useState(0);
+  const [reviews,setReviews]=useState<Review[]>([]);
+  const [referenceCount,setReferenceCount]=useState(0);
   const [projects, setProjects] = useState<ProjectWithSignal[]>([]);
   const [signals, setSignals] = useState<Signal[]>([]);
   const [loading, setLoading] = useState(true);
@@ -44,73 +45,35 @@ export default function Home() {
 
     async function loadDashboard() {
       setLoading(true);
-      const [approved, tracked] = await Promise.all([supabase.from("discovery_candidate_reviews").select("id",{count:"exact",head:true}).eq("user_id",user!.id).eq("decision","Approved").is("matched_project_id",null).is("merged_into_review_id",null),supabase.from("saved_opportunities").select("id",{count:"exact",head:true}).eq("user_id",user!.id)]);
-      setPipelineCount((approved.count ?? 0)+(tracked.count ?? 0));
       setError(null);
-
-      const { data: projectData, error: projectError } = await supabase
-        .from("projects")
-        .select("id, project_name, company_name, country, region, project_type, lifecycle_stage, budget_status, data_origin")
-        .order("project_name", { ascending: true });
-
-      if (projectError) {
-        setError(projectError.message);
-        setLoading(false);
-        return;
-      }
-
-      const { data: signalData, error: signalError } = await supabase
-        .from("project_signals")
-        .select("project_id, signal_type, signal_title, signal_date")
-        .order("signal_date", { ascending: false });
-
-      if (signalError) {
-        setError(signalError.message);
-        setLoading(false);
-        return;
-      }
-
-      const latestSignalByProject = new Map<string, string>();
-      (signalData as Signal[] | null)?.forEach((signal) => {
-        if (!latestSignalByProject.has(signal.project_id)) {
-          latestSignalByProject.set(signal.project_id, signal.signal_title);
-        }
-      });
-
-      setProjects(
-        (((projectData as Project[] | null) ?? []).map((project) => ({
-          ...project,
-          latest_signal: latestSignalByProject.get(project.id) ?? "No signal recorded",
-        })))
-      );
-      setSignals((signalData as Signal[] | null) ?? []);
-      setLoading(false);
+      try {
+        const [p,s,r,t]=await Promise.all([api<Project[]>("projects"),api<Signal[]>("signals"),api<Review[]>("reviews"),api<Pursuit[]>("pursuits")]);
+        const approved=r.filter(x=>x.decision==="Approved");
+        const roots=approved.filter(x=>!x.matched_project_id&&!x.merged_into_review_id);
+        setReviews(approved);setReferenceCount(p.length);setSignals(s);
+        setProjects([...p.map(x=>({...x,latest_signal:s.find(y=>y.project_id===x.id)?.signal_title??"No signal recorded",href:"/opportunities/"+x.id,pursuit_status:t.find(y=>y.project_id===x.id)?.pursuit_status??"Not pursuing",reviewed_at:""})),...roots.map(x=>({id:x.id,project_name:x.project_name,company_name:x.company_name,region:x.location,country:"",project_type:x.project_type,lifecycle_stage:x.likely_stage,budget_status:"Not confirmed",data_origin:"Approved Discovery",latest_signal:x.trigger_type,href:"/opportunities/discovery-"+x.id,pursuit_status:x.pursuit_status,reviewed_at:x.reviewed_at,next_action:x.recommended_next_action}))]);
+      } catch(e){setError(e instanceof Error?e.message:"Unable to load opportunities.");}
+      finally{setLoading(false);}
     }
 
     loadDashboard();
   }, [user]);
 
+  const pursued=projects.filter(p=>p.pursuit_status!=="Not pursuing");
+  const live=projects.filter(p=>p.data_origin==="Approved Discovery");
   const metrics = useMemo(() => {
-    const earlyStages = ["Discovery", "Early Planning", "Feasibility", "Regulatory & Environmental"];
-    const leadershipProjectIds = new Set(
-      signals
-        .filter((signal) => signal.signal_type.toLowerCase().includes("leadership"))
-        .map((signal) => signal.project_id)
-    );
-
+    const earlyStages = ["Discovery", "Early Planning", "Feasibility", "Regulatory & Environmental","Budget / Sanction","FEED / Engineering"];
     return [
-      { label: "Tracked", value: projects.length, note: "Total opportunities" },
-      { label: "Early stage", value: projects.filter((p) => earlyStages.includes(p.lifecycle_stage)).length, note: "Before procurement" },
-      { label: "Budget approved", value: projects.filter((p) => p.budget_status === "Approved").length, note: "Capital signal" },
-      { label: "Leadership signals", value: leadershipProjectIds.size, note: "People signal" },
+      { label: "Total opportunities", value: projects.length, note: "Unique project records" },
+      { label: "Early stage", value: projects.filter(p=>earlyStages.includes(p.lifecycle_stage)).length, note: "Before procurement" },
+      { label: "My pursuits", value: projects.filter(p=>p.pursuit_status!=="Not pursuing").length, note: "Personally tracked" },
+      { label: "New discoveries", value: projects.filter(p=>p.data_origin==="Approved Discovery").length, note: "Standalone approved projects" },
     ];
-  }, [projects, signals]);
-
-  const featuredProjects = useMemo(() => {
-    const refs = projects.filter((project) => project.data_origin === "Public Reference");
-    return refs.length >= 3 ? refs.slice(0, 3) : projects.slice(0, 3);
   }, [projects]);
-
+  const featuredProjects=useMemo(()=>{
+    const rank:Record<string,number>={"Active Pursuit":5,Outreach:4,Researching:3,Monitoring:2,Saved:1};
+    return [...projects].filter(p=>p.pursuit_status!=="Not pursuing").sort((a,b)=>(rank[b.pursuit_status]??0)-(rank[a.pursuit_status]??0)||b.reviewed_at.localeCompare(a.reviewed_at)).slice(0,5);
+  },[projects]);
   return (
     <RequireAuth>
       <main className="min-h-screen text-slate-900">
@@ -145,11 +108,10 @@ export default function Home() {
 
         <div className="mx-auto max-w-7xl px-6 py-8">
           <div className="mb-8 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between">
-            <p><span className="font-bold">Prototype dataset.</span> 40 projects and 120 signals combine synthetic records with selected public references.</p>
-            <span className="whitespace-nowrap text-xs font-semibold uppercase tracking-wide text-amber-700">Not live market intelligence</span>
+            <p><span className="font-bold">Data transparency.</span> The portfolio combines {loading?"existing":referenceCount} reference and demonstration projects with approved live discoveries. Verify source evidence before acting.</p>
+            <span className="whitespace-nowrap text-xs font-semibold uppercase tracking-wide text-amber-700">Mixed data sources</span>
           </div>
 
-          <section className="mb-8 rounded-2xl border border-blue-100 bg-white p-6"><div className="flex flex-wrap items-center justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-widest text-blue-700">Your commercial workflow</p><h2 className="mt-2 text-2xl font-bold">{pipelineCount} tracked opportunities</h2><p className="mt-1 text-sm text-slate-600">Discover, qualify, approve and track opportunities in your opportunity workspace.</p></div><Link href="/opportunities" className="rounded-lg bg-blue-700 px-5 py-3 text-sm font-bold text-white">Open Opportunities →</Link></div></section>
           {loading && (
             <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-slate-500 shadow-sm">
               Loading opportunity intelligence…
@@ -168,7 +130,7 @@ export default function Home() {
                 <div className="mb-4 flex items-end justify-between">
                   <div>
                     <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">Portfolio pulse</p>
-                    <h2 className="mt-1 text-xl font-bold text-slate-950">Reference portfolio overview</h2>
+                    <h2 className="mt-1 text-xl font-bold text-slate-950">Opportunity portfolio overview</h2>
                   </div>
                   <span className="text-xs font-medium text-slate-500">Canada & United States</span>
                 </div>
@@ -192,37 +154,37 @@ export default function Home() {
                   <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5">
                     <div>
                       <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-400">Priority review</p>
-                      <h2 className="mt-1 text-xl font-bold text-slate-950">Reference projects</h2>
+                      <h2 className="mt-1 text-xl font-bold text-slate-950">My priority pursuits</h2>
                     </div>
                     <Link href="/opportunities" className="text-sm font-semibold text-blue-700 hover:text-blue-800">
-                      Browse references →
+                      View opportunities →
                     </Link>
                   </div>
 
-                  <div className="divide-y divide-slate-100">
+                  <div className="divide-y divide-slate-100">{featuredProjects.length===0&&<div className="p-6 text-sm text-slate-600">No personal pursuits yet. Approve a discovery or track an existing opportunity to get started.</div>}
                     {featuredProjects.map((project) => (
                       <Link
                         key={project.id}
-                        href={`/opportunities/${project.id}`}
+                        href={project.href}
                         className="group block px-6 py-5 hover:bg-slate-50"
                       >
                         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                               <h3 className="truncate font-bold text-slate-950 group-hover:text-blue-700">{project.project_name}</h3>
-                              {project.data_origin === "Public Reference" && (
+                              {project.data_origin === "Approved Discovery" && <span className="rounded-full bg-blue-50 px-2 py-1 text-[10px] font-bold uppercase text-blue-700">Discovery</span>}{project.data_origin === "Public Reference" && (
                                 <span className="rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-emerald-700">Public</span>
                               )}
                             </div>
-                            <p className="mt-1 text-sm text-slate-500">{project.company_name} · {project.region}, {project.country}</p>
+                            <p className="mt-1 text-sm text-slate-500">{project.company_name} · {[project.region,project.country].filter(Boolean).join(", ")}</p>
                             <p className="mt-3 text-sm text-slate-700">
-                              <span className="font-semibold">Latest signal:</span> {project.latest_signal}
+                              <span className="font-semibold">{project.next_action?"Suggested next action:":"Latest signal:"}</span> {project.next_action??project.latest_signal}
                             </p>
                           </div>
 
                           <div className="flex shrink-0 flex-wrap gap-2">
                             <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">{project.project_type}</span>
-                            <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">{project.lifecycle_stage}</span>
+                            <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">{project.pursuit_status}</span>
                           </div>
                         </div>
                       </Link>
@@ -231,28 +193,16 @@ export default function Home() {
                 </section>
 
                 <section className="rounded-2xl bg-slate-950 p-6 text-white shadow-sm">
-                  <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-300">How to use it</p>
-                  <h2 className="mt-2 text-2xl font-bold">From market noise to pursuit decision.</h2>
-                  <div className="mt-7 space-y-6">
-                    {[
-                      ["01", "Discover", "Spot pipeline and facility opportunities through early public signals."],
-                      ["02", "Evaluate", "Review lifecycle stage, capital status, leadership, and project activity."],
-                      ["03", "Prioritize", "Open the intelligence brief and decide whether the opportunity warrants pursuit."],
-                    ].map(([number, title, description]) => (
-                      <div key={number} className="flex gap-4">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/5 text-xs font-black text-blue-300">{number}</div>
-                        <div>
-                          <h3 className="font-bold">{title}</h3>
-                          <p className="mt-1 text-sm leading-6 text-slate-400">{description}</p>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                  <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-300">Commercial activity</p>
+                  <h2 className="mt-2 text-2xl font-bold">Your pursuit breakdown</h2>
+                  <p className="mt-2 text-sm text-slate-300">Track the progress of your opportunities.</p>
+                  <div className="mt-6 space-y-4">{["Saved","Monitoring","Researching","Outreach","Active Pursuit"].map(status=>{const count=pursued.filter(p=>p.pursuit_status===status).length;return <div key={status}><div className="flex justify-between text-sm"><span>{status}</span><span className="font-bold">{count}</span></div><div className="mt-2 h-2 rounded-full bg-white/10"><div className="h-2 rounded-full bg-blue-400" style={{width:(pursued.length?count/pursued.length*100:0)+"%"}}/></div></div>})}</div>
+                  <div className="mt-6 border-t border-white/15 pt-4 text-sm text-slate-300"><p>{signals.length} recorded project signals</p><p className="mt-2">{reviews.length} approved discovery reviews across {live.length} standalone discoveries and attached intelligence</p></div>
                 </section>
               </div>
 
               <footer className="mt-10 border-t border-slate-200 py-6 text-xs text-slate-400">
-                ENTR 3360 · EPCMst Opportunity Intelligence · Supabase-backed prototype
+                EPCMst · Opportunity Intelligence
               </footer>
             </>
           )}
