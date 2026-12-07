@@ -4,6 +4,7 @@
 import WorkspaceNav from "@/components/WorkspaceNav";
 import Link from "next/link";
 import {api} from "@/lib/workspace-client";
+import {potentialMatch} from "@/lib/project-match";
 import { useEffect, useMemo, useState } from "react";
 import RequireAuth from "@/components/RequireAuth";
 import { useAuth } from "@/context/AuthContext";
@@ -130,6 +131,7 @@ export default function DiscoverPage() {
     supporting_source_urls: string[];
     decision: "Approved" | "Dismissed";
   }>>([]);
+  const [existingOpportunities,setExistingOpportunities]=useState<Array<{id:string;project_name:string;company_name:string;location?:string;decision?:string;merged_into_review_id?:string|null;matched_project_id?:string|null}>>([]);
   const [reviewError, setReviewError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -181,6 +183,7 @@ export default function DiscoverPage() {
     }
 
     loadReviewDecisions();
+    Promise.all([api<typeof existingOpportunities>("projects"),api<typeof existingOpportunities>("reviews")]).then(([p,r])=>setExistingOpportunities([...p,...r.filter(x=>x.decision==="Approved"&&!x.merged_into_review_id&&!x.matched_project_id)])).catch(()=>{});
   }, [session?.user?.id]);
 
   async function runDiscovery(simulateFailure = false) {
@@ -341,6 +344,7 @@ export default function DiscoverPage() {
 
     setReviewError(null);
     const key = candidateKey(candidate);
+    if(decision==="Approved"&&existingOpportunities.some(x=>potentialMatch(x,candidate))&&!window.confirm("A similar opportunity already exists. Add this intelligence for review? You can consolidate it in Opportunities."))return;
 
     try { await api("reviews","POST",{...candidate,candidate_key:key,supporting_source_urls:candidateSourceUrls(candidate),decision}); }
     catch(e){setReviewError(e instanceof Error?e.message:"Unable to save review.");return;}
@@ -590,7 +594,7 @@ export default function DiscoverPage() {
                             </div>
                           </div>
 
-                          <div className="mt-5 flex gap-3 border-t border-slate-100 pt-4">
+                          {existingOpportunities.some(x=>potentialMatch(x,candidate))&&<p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">Potential duplicate: a similar opportunity exists. Review it before approval or consolidate the evidence in Opportunities.</p>}<div className="mt-5 flex gap-3 border-t border-slate-100 pt-4">
                             {decisionForCandidate(candidate) ? (
                               <div className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
                                 <span className="text-sm font-bold text-slate-700">

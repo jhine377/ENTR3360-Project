@@ -44,7 +44,7 @@ export default function Home() {
 
     async function loadDashboard() {
       setLoading(true);
-      const [approved, tracked] = await Promise.all([supabase.from("discovery_candidate_reviews").select("id",{count:"exact",head:true}).eq("user_id",user!.id).eq("decision","Approved").is("matched_project_id",null),supabase.from("saved_opportunities").select("id",{count:"exact",head:true}).eq("user_id",user!.id)]);
+      const [approved, tracked] = await Promise.all([supabase.from("discovery_candidate_reviews").select("id",{count:"exact",head:true}).eq("user_id",user!.id).eq("decision","Approved").is("matched_project_id",null).is("merged_into_review_id",null),supabase.from("saved_opportunities").select("id",{count:"exact",head:true}).eq("user_id",user!.id)]);
       setPipelineCount((approved.count ?? 0)+(tracked.count ?? 0));
       setError(null);
 
