@@ -43,6 +43,8 @@ type Contact = {
   data_origin: string;
 };
 
+type ApprovedReview = { id:string; project_name:string; company_name:string; location:string; project_type:string; likely_stage:string; project_status:string; confidence:string; trigger_type:string; why_it_matters:string; recommended_next_action:string; supporting_source_urls:string[]; reviewed_at:string; decision:string; matched_project_id:string|null; merged_into_review_id:string|null; pursuit_status:string };
+const pursuitStages=["Saved","Monitoring","Researching","Outreach","Active Pursuit"];
 const lifecycleStages = [
   "Discovery",
   "Early Planning",
@@ -61,7 +63,11 @@ export default function OpportunityBrief() {
   const { user } = useAuth();
 
   const [enrichment,setEnrichment]=useState<Array<{id:string;why_it_matters:string;recommended_next_action:string;supporting_source_urls:string[];reviewed_at:string}>>([]);
-  useEffect(()=>{if(!user||!id)return;api<Array<{id:string;decision:string;matched_project_id:string;why_it_matters:string;recommended_next_action:string;supporting_source_urls:string[];reviewed_at:string}>>("reviews").then(rows=>setEnrichment(rows.filter(r=>r.decision==="Approved"&&r.matched_project_id===id))).catch(()=>setEnrichment([]))},[user,id]);
+  useEffect(()=>{if(!user||!id||id.startsWith("discovery-"))return;api<Array<{id:string;decision:string;matched_project_id:string;why_it_matters:string;recommended_next_action:string;supporting_source_urls:string[];reviewed_at:string}>>("reviews").then(rows=>setEnrichment(rows.filter(r=>r.decision==="Approved"&&r.matched_project_id===id))).catch(()=>setEnrichment([]))},[user,id]);
+  const [live,setLive]=useState<ApprovedReview|null>(null);
+  const [stageError,setStageError]=useState("");
+  const [stageBusy,setStageBusy]=useState(false);
+  async function updateLiveStage(status:string){if(!live)return;setStageBusy(true);setStageError("");try{await api("discovery-pursuit","PATCH",{id:live.id,pursuit_status:status});setLive(old=>old?{...old,pursuit_status:status}:old)}catch(e){setStageError(e instanceof Error?e.message:"Unable to update pursuit stage.")}finally{setStageBusy(false)}}
   const [project, setProject] = useState<Project | null>(null);
   const [signals, setSignals] = useState<Signal[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -78,6 +84,26 @@ export default function OpportunityBrief() {
     async function loadOpportunity() {
       setLoading(true);
       setError(null);
+      setLive(null);
+      setProject(null);
+      setSignals([]);
+      setContacts([]);
+      if(id.startsWith("discovery-")){
+        try{
+          const rows=await api<ApprovedReview[]>("reviews");
+          const review=rows.find(r=>r.id===id.slice(10)&&r.decision==="Approved");
+          if(!review)throw new Error("Approved opportunity not found.");
+          if(review.matched_project_id){window.location.replace("/opportunities/"+review.matched_project_id);return}
+          if(review.merged_into_review_id){window.location.replace("/opportunities/discovery-"+review.merged_into_review_id);return}
+          const related=[review,...rows.filter(r=>r.decision==="Approved"&&r.merged_into_review_id===review.id)];
+          setLive(review);
+          setProject({id:review.id,project_name:review.project_name,company_name:review.company_name,region:review.location,country:"",project_type:review.project_type,lifecycle_stage:review.likely_stage==="Construction"?"Execution":review.likely_stage,budget_status:"Not confirmed",description:review.why_it_matters,data_origin:"Approved Discovery"});
+          setSignals(related.map(r=>({id:r.id,signal_type:r.trigger_type,signal_title:r.project_name+" — "+r.trigger_type,signal_description:r.why_it_matters,signal_date:r.reviewed_at.slice(0,10),source_type:"AI-assisted discovery; date is review date",source_url:null})));
+          setEnrichment(related);
+        }catch(e){setError(e instanceof Error?e.message:"Unable to load approved discovery.")}
+        finally{setLoading(false)}
+        return;
+      }
 
       const { data: projectData, error: projectError } =
         await supabase
@@ -362,7 +388,7 @@ export default function OpportunityBrief() {
 
           {!loading && !error && project && (
             <>
-              {enrichment.length>0&&<section className="mb-6 rounded-xl border border-blue-200 bg-white p-5"><h2 className="text-xl font-bold">Approved discovery intelligence</h2><p className="mt-1 text-xs text-slate-500">AI-assisted evidence confirmed for this project by you; original facts are unchanged.</p>{enrichment.map(r=><div key={r.id} className="mt-4 border-t pt-4"><p className="text-sm">{r.why_it_matters}</p><p className="mt-2 text-sm"><strong>Suggested next action:</strong> {r.recommended_next_action}</p></div>)}<div className="mt-3 flex flex-wrap gap-3">{[...new Set(enrichment.flatMap(r=>r.supporting_source_urls??[]))].filter(url=>/^https?:\/\//i.test(url)&&!signals.some(s=>s.source_url===url)).map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer" className="text-sm text-blue-700 underline">New evidence {i+1} ↗</a>)}</div></section>}
+              {!live&&enrichment.length>0&&<section className="mb-6 rounded-xl border border-blue-200 bg-white p-5"><h2 className="text-xl font-bold">Approved discovery intelligence</h2><p className="mt-1 text-xs text-slate-500">AI-assisted evidence confirmed for this project by you; original facts are unchanged.</p>{enrichment.map(r=><div key={r.id} className="mt-4 border-t pt-4"><p className="text-sm">{r.why_it_matters}</p><p className="mt-2 text-sm"><strong>Suggested next action:</strong> {r.recommended_next_action}</p></div>)}<div className="mt-3 flex flex-wrap gap-3">{[...new Set(enrichment.flatMap(r=>r.supporting_source_urls??[]))].filter(url=>/^https?:\/\//i.test(url)&&!signals.some(s=>s.source_url===url)).map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer" className="text-sm text-blue-700 underline">New evidence {i+1} ↗</a>)}</div></section>}
               {/* Dataset notice */}
               <div
                 className={`mb-7 rounded-xl border px-5 py-4 text-sm ${
@@ -372,12 +398,12 @@ export default function OpportunityBrief() {
                 }`}
               >
                 <strong>
-                  {project.data_origin === "Public Reference"
+                  {live ? "Approved live discovery:" : project.data_origin === "Public Reference"
                     ? "Public reference project:"
                     : "Synthetic demonstration project:"}
                 </strong>{" "}
-                {project.data_origin === "Public Reference"
-                  ? "This record is included to test the intelligence model against a real-world capital project. The platform is still a prototype and does not provide live market intelligence."
+                {live ? "AI-assisted interpretation of public search evidence, approved by you. Verify project details against the original sources before outreach." : project.data_origin === "Public Reference"
+                  ? "This reference record is a starting point for research; approved discovery updates are shown separately."
                   : "This record was created for demonstration and testing. Names, project details, and associated synthetic personnel should not be treated as live market intelligence."}
               </div>
 
@@ -397,7 +423,7 @@ export default function OpportunityBrief() {
                             : "bg-slate-100 text-slate-600"
                         }`}
                       >
-                        {project.data_origin === "Public Reference"
+                        {live ? "Approved Discovery" : project.data_origin === "Public Reference"
                           ? "Public Reference"
                           : "Synthetic Demo"}
                       </span>
@@ -408,7 +434,7 @@ export default function OpportunityBrief() {
                     </h1>
                   </div>
 
-                  <SaveOpportunityButton projectId={project.id} />
+                  {live?<div><label className="text-xs font-semibold text-slate-600">Pursuit status<select disabled={stageBusy} value={live.pursuit_status} onChange={e=>updateLiveStage(e.target.value)} className="mt-1 block rounded-lg border border-slate-300 p-2 text-sm">{pursuitStages.map(s=><option key={s}>{s}</option>)}</select></label>{stageError&&<p role="alert" className="mt-2 text-xs text-red-700">{stageError}</p>}</div>:<SaveOpportunityButton projectId={project.id} />}
                 </div>
 
                 <p className="mt-3 max-w-4xl leading-7 text-slate-600">
@@ -418,7 +444,8 @@ export default function OpportunityBrief() {
 
                 <div className="mt-6 flex flex-wrap gap-2 text-sm">
                   {[
-                    `${project.region}, ${project.country}`,
+                    [project.region,project.country].filter(Boolean).join(", "),
+                    ...(live ? ["AI-assessed status: "+live.project_status,"AI confidence: "+live.confidence] : []),
                     project.project_type,
                     project.lifecycle_stage,
                     `Budget: ${project.budget_status}`,
@@ -496,7 +523,7 @@ export default function OpportunityBrief() {
                             ? "Current project position"
                             : previous
                             ? "Prior lifecycle stage"
-                            : "Future lifecycle stage"}
+                            : currentStageIndex<0 ? "Stage not confirmed" : "Future lifecycle stage"}
                         </p>
                       </div>
                     );
@@ -528,8 +555,7 @@ export default function OpportunityBrief() {
                       </h2>
 
                       <p className="mt-2 text-sm text-slate-600">
-                        Signals collected for this project from the
-                        project intelligence database.
+                        {live?"Approved AI-assisted interpretations of public evidence. Dates indicate when reviewed, not when the event occurred.":"Signals collected for this project from the project intelligence database."}
                       </p>
                     </div>
 
@@ -570,9 +596,7 @@ export default function OpportunityBrief() {
                                 </p>
                               )}
 
-                              <p className="mt-2 text-xs text-slate-500">
-                                Source type: {signal.source_type}
-                              </p>
+                              <p className="mt-2 text-xs text-slate-500">Source type: {signal.source_type}</p>{signal.source_url&&/^https?:\/\//i.test(signal.source_url)&&<a href={signal.source_url} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-semibold text-blue-700 underline">View original source ↗</a>}
                             </div>
                           </div>
                         </div>
@@ -584,6 +608,7 @@ export default function OpportunityBrief() {
                       this opportunity.
                     </p>
                   )}
+                  {live&&<div className="mt-5 border-t border-slate-200 pt-4"><h3 className="font-bold text-slate-900">Supporting sources</h3><div className="mt-3 flex flex-col gap-2">{[...new Set(enrichment.flatMap(r=>r.supporting_source_urls??[]))].filter(url=>/^https?:\/\//i.test(url)).map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer" className="break-all text-sm font-semibold text-blue-700 underline">Source {i+1} · {url}</a>)}</div></div>}
                 </section>
 
                 {/* Readiness */}
@@ -597,7 +622,7 @@ export default function OpportunityBrief() {
                   </h2>
 
                   <p className="mt-2 text-sm text-slate-600">
-                    {readiness.score} of 5 prototype qualification
+                    {readiness.score} of 5 evidence-based qualification
                     indicators detected.
                   </p>
 
@@ -612,7 +637,7 @@ export default function OpportunityBrief() {
 
                   <div className="mt-6 space-y-3 text-sm text-slate-600">
                     <p>
-                      This is a transparent prototype prioritization
+                      This is a transparent preliminary prioritization
                       rule, not an AI-generated score.
                     </p>
 
@@ -768,6 +793,7 @@ export default function OpportunityBrief() {
                     would be a next research step.
                   </p>
                 )}
+                {live&&<a href={"https://www.linkedin.com/search/results/people/?keywords="+encodeURIComponent(live.company_name+" project engineering")} target="_blank" rel="noreferrer" className="mt-4 inline-block rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-700">Research potential stakeholders on LinkedIn ↗</a>}
               </section>
 
               {/* Next Steps */}
@@ -784,13 +810,7 @@ export default function OpportunityBrief() {
                   and source information.
                 </p>
 
-                <p className="mt-3 text-sm leading-7 text-slate-700">
-                  Future iterations could automate signal collection
-                  from public search results, regulatory filings,
-                  environmental assessments, company announcements,
-                  and professional-network sources. Those integrations
-                  are not implemented in this version.
-                </p>
+                {live?<div className="mt-4 space-y-3">{enrichment.map(r=><div key={r.id} className="rounded-xl bg-blue-50 p-4"><p className="text-xs font-bold uppercase text-blue-700">AI-suggested commercial action</p><p className="mt-2 text-sm text-slate-700">{r.recommended_next_action}</p></div>)}</div>:<p className="mt-3 text-sm leading-7 text-slate-700">Use Discovery to find public signals and attach approved evidence to this project. Automated monitoring and verified stakeholder identification remain future improvements.</p>}
               </section>
 
               {/* Navigation */}
@@ -811,8 +831,7 @@ export default function OpportunityBrief() {
               </div>
 
               <footer className="mt-10 border-t border-slate-200 pt-6 text-sm text-slate-500">
-                ENTR 3360 · Opportunity Intelligence Prototype ·
-                Supabase-backed demonstration dataset
+                EPCMst · Opportunity Intelligence
               </footer>
             </>
           )}
