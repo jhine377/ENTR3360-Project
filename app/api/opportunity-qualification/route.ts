@@ -208,7 +208,7 @@ export async function POST(request: Request) {
     step="portfolio";
     const [projects,reviews]=await Promise.all([
       ctx.db.from("projects").select("id,project_name,company_name,region,country,project_type,lifecycle_stage,data_origin").limit(500),
-      ctx.db.from("discovery_candidate_reviews").select("id,project_name,company_name,location,project_type,likely_stage").eq("user_id",user.id).eq("decision","Approved").is("matched_project_id",null).is("merged_into_review_id",null).limit(500)
+      ctx.db.from("discovery_candidate_reviews").select("id,project_name,company_name,location,project_type,likely_stage").eq("user_id",ctx.ownerId).eq("decision","Approved").is("matched_project_id",null).is("merged_into_review_id",null).limit(500)
     ]);
     if(projects.error||reviews.error){console.error("[qualification] Portfolio query failed",projects.error?.code,reviews.error?.code);throw new Error("Unable to load existing opportunity identities.");}
     const existing=[...(projects.data??[]).map(p=>({...p,id:"project:"+p.id})),...(reviews.data??[]).map(r=>({...r,id:"review:"+r.id}))];

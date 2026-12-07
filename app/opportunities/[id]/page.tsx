@@ -4,6 +4,7 @@
 import WorkspaceNav from "@/components/WorkspaceNav";
 import Link from "next/link";
 import {api} from "@/lib/workspace-client";
+import {workspaceOwner} from "@/lib/workspace-owner";
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
@@ -187,9 +188,8 @@ export default function OpportunityBrief() {
 
   useEffect(() => {
     if (!user) return;
-    const userId = user.id;
-
     async function loadLinkedinProfiles() {
+      let userId:string;try{userId=await workspaceOwner()}catch{return;}
       const { data, error } = await supabase
         .from("user_contact_links")
         .select("contact_id, linkedin_url")
@@ -223,7 +223,7 @@ export default function OpportunityBrief() {
       .from("user_contact_links")
       .upsert(
         {
-          user_id: user.id,
+          user_id: await workspaceOwner(),
           contact_id: contactId,
           linkedin_url: url,
           confirmed_at: new Date().toISOString(),
@@ -245,7 +245,7 @@ export default function OpportunityBrief() {
     const { error } = await supabase
       .from("user_contact_links")
       .delete()
-      .eq("user_id", user.id)
+      .eq("user_id", await workspaceOwner())
       .eq("contact_id", contactId);
 
     if (error) {
@@ -388,7 +388,7 @@ export default function OpportunityBrief() {
 
           {!loading && !error && project && (
             <>
-              {!live&&enrichment.length>0&&<section className="mb-6 rounded-xl border border-blue-200 bg-white p-5"><h2 className="text-xl font-bold">Approved discovery intelligence</h2><p className="mt-1 text-xs text-slate-500">AI-assisted evidence confirmed for this project by you; original facts are unchanged.</p>{enrichment.map(r=><div key={r.id} className="mt-4 border-t pt-4"><p className="text-sm">{r.why_it_matters}</p><p className="mt-2 text-sm"><strong>Suggested next action:</strong> {r.recommended_next_action}</p></div>)}<div className="mt-3 flex flex-wrap gap-3">{[...new Set(enrichment.flatMap(r=>r.supporting_source_urls??[]))].filter(url=>/^https?:\/\//i.test(url)&&!signals.some(s=>s.source_url===url)).map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer" className="text-sm text-blue-700 underline">New evidence {i+1} ↗</a>)}</div></section>}
+              {!live&&enrichment.length>0&&<section className="mb-6 rounded-xl border border-blue-200 bg-white p-5"><h2 className="text-xl font-bold">Approved discovery intelligence</h2><p className="mt-1 text-xs text-slate-500">AI-assisted evidence confirmed for this project by an authorized workspace member; original facts are unchanged.</p>{enrichment.map(r=><div key={r.id} className="mt-4 border-t pt-4"><p className="text-sm">{r.why_it_matters}</p><p className="mt-2 text-sm"><strong>Suggested next action:</strong> {r.recommended_next_action}</p></div>)}<div className="mt-3 flex flex-wrap gap-3">{[...new Set(enrichment.flatMap(r=>r.supporting_source_urls??[]))].filter(url=>/^https?:\/\//i.test(url)&&!signals.some(s=>s.source_url===url)).map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer" className="text-sm text-blue-700 underline">New evidence {i+1} ↗</a>)}</div></section>}
               {/* Dataset notice */}
               <div
                 className={`mb-7 rounded-xl border px-5 py-4 text-sm ${
@@ -402,7 +402,7 @@ export default function OpportunityBrief() {
                     ? "Public reference project:"
                     : "Synthetic demonstration project:"}
                 </strong>{" "}
-                {live ? "AI-assisted interpretation of public search evidence, approved by you. Verify project details against the original sources before outreach." : project.data_origin === "Public Reference"
+                {live ? "AI-assisted interpretation of public search evidence, approved within your workspace. Verify project details against the original sources before outreach." : project.data_origin === "Public Reference"
                   ? "This reference record is a starting point for research; approved discovery updates are shown separately."
                   : "This record was created for demonstration and testing. Names, project details, and associated synthetic personnel should not be treated as live market intelligence."}
               </div>

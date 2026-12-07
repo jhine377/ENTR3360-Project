@@ -8,7 +8,7 @@ import {potentialMatch} from "@/lib/project-match";
 import { useEffect, useMemo, useState } from "react";
 import RequireAuth from "@/components/RequireAuth";
 import { useAuth } from "@/context/AuthContext";
-import { supabase } from "@/lib/supabase";
+
 
 type DiscoveryResult = {
   source_id: string;
@@ -141,18 +141,10 @@ export default function DiscoverPage() {
   useEffect(() => {
     if (!session?.user?.id) return;
 
-    const userId = session.user.id;
 
     async function loadReviewDecisions() {
-      const { data, error } = await supabase
-        .from("discovery_candidate_reviews")
-        .select("candidate_key, company_name, location, supporting_source_ids, supporting_source_urls, decision")
-        .eq("user_id", userId);
-
-      if (error) {
-        setReviewError(error.message);
-        return;
-      }
+      let data:typeof reviewRows;
+      try{data=await api<typeof reviewRows>("reviews")}catch(e){setReviewError(e instanceof Error?e.message:"Unable to load reviews.");return;}
 
       const next: Record<string, "Approved" | "Dismissed"> = {};
       const rows: Array<{
