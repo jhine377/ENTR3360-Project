@@ -1,6 +1,6 @@
-import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import {workspace} from "@/lib/workspace-api";
+export const maxDuration = 60;
 
 type DiscoveryResult = {
   source_id: string;
@@ -91,34 +91,6 @@ const allowedTriggers = new Set<Candidate["trigger_type"]>([
   "Other",
 ]);
 
-async function requireUser(request: Request) {
-  const authHeader = request.headers.get("authorization");
-
-  if (!authHeader?.startsWith("Bearer ")) {
-    return null;
-  }
-
-  const token = authHeader.slice("Bearer ".length);
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-
-  if (!supabaseUrl || !supabaseKey) {
-    throw new Error("Supabase server environment is not configured.");
-  }
-
-  const supabase = createClient(supabaseUrl, supabaseKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-
-  const {
-    data: { user },
-    error,
-  } = await supabase.auth.getUser(token);
-
-  if (error || !user) return null;
-  return user;
-}
-
 function validateCandidates(
   raw: unknown,
   sourceIds: Set<string>, existingIds: Set<string>
@@ -133,9 +105,10 @@ function validateCandidates(
     throw new Error("AI response did not include a candidates array.");
   }
 
-  return candidates.slice(0, 5).map((item, index) => {
+  const valid: Candidate[] = [];
+  for (const [index,item] of candidates.slice(0,5).entries()) {
     if (!item || typeof item !== "object") {
-      throw new Error(`Candidate ${index + 1} is invalid.`);
+      console.warn("[qualification] Invalid candidate",index+1); continue;
     }
 
     const candidate = item as Partial<Candidate>;
@@ -168,12 +141,10 @@ function validateCandidates(
       !allowedTriggers.has(candidate.trigger_type) ||
       sources.length === 0
     ) {
-      throw new Error(
-        `Candidate ${index + 1} failed server-side validation.`
-      );
+      console.warn("[qualification] Candidate failed validation",index+1); continue;
     }
 
-    return {
+    valid.push({
       project_name: candidate.project_name.trim(),
       company_name: candidate.company_name.trim(),
       location: candidate.location.trim(),
@@ -186,11 +157,14 @@ function validateCandidates(
       recommended_next_action: candidate.recommended_next_action.trim(),
       supporting_source_ids: sources,
       ...(typeof candidate.existing_match_id==="string"&&existingIds.has(candidate.existing_match_id)?{existing_match_id:candidate.existing_match_id,match_reason:typeof candidate.match_reason==="string"?candidate.match_reason.slice(0,500):"Potential existing project match."}:{}),
-    };
-  });
+    });
+  }
+  if(candidates.length&&!valid.length)throw new Error("No candidates passed evidence validation.");
+  return valid;
 }
 
 export async function POST(request: Request) {
+  let step="authentication";
   try {
     const ctx = await workspace(request);
     const user=ctx?.user;
@@ -209,12 +183,14 @@ export async function POST(request: Request) {
       throw new Error("Simulated AI failure for Assignment 5 evidence.");
     }
 
+    step="configuration";
     const apiKey = process.env.OPENAI_API_KEY;
 
     if (!apiKey) {
       throw new Error("OPENAI_API_KEY is not configured on the server.");
     }
 
+    step="input";
     const body = (await request.json()) as { results?: DiscoveryResult[] };
     const results = Array.isArray(body.results)
       ? body.results.slice(0, 20)
@@ -229,11 +205,12 @@ export async function POST(request: Request) {
 
     const sourceIds = new Set(results.map((result) => result.source_id));
     if(!ctx)throw new Error("Missing authenticated workspace.");
+    step="portfolio";
     const [projects,reviews]=await Promise.all([
       ctx.db.from("projects").select("id,project_name,company_name,region,country,project_type,lifecycle_stage,data_origin").limit(500),
       ctx.db.from("discovery_candidate_reviews").select("id,project_name,company_name,location,project_type,likely_stage").eq("user_id",user.id).eq("decision","Approved").is("matched_project_id",null).is("merged_into_review_id",null).limit(500)
     ]);
-    if(projects.error||reviews.error)throw new Error("Unable to load existing opportunity identities.");
+    if(projects.error||reviews.error){console.error("[qualification] Portfolio query failed",projects.error?.code,reviews.error?.code);throw new Error("Unable to load existing opportunity identities.");}
     const existing=[...(projects.data??[]).map(p=>({...p,id:"project:"+p.id})),...(reviews.data??[]).map(r=>({...r,id:"review:"+r.id}))];
     const existingIds=new Set(existing.map(p=>p.id));
 
@@ -320,8 +297,9 @@ Discovery evidence:
 ${JSON.stringify(results, null, 2)}
 `.trim();
 
+    step="provider";
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30000);
+    const timeout = setTimeout(() => controller.abort(), 50000);
 
     try {
       const response = await fetch("https://api.openai.com/v1/responses", {
@@ -334,26 +312,28 @@ ${JSON.stringify(results, null, 2)}
           // Luna keeps this focused classification workflow inexpensive.
           model: "gpt-6-luna",
           input: prompt,
-          max_output_tokens: 2200,
+          max_output_tokens: 4500,
         }),
         signal: controller.signal,
         cache: "no-store",
       });
 
       if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(
-          `OpenAI request failed with status ${response.status}: ${errorText}`
-        );
+        step="provider-"+response.status;
+        throw new Error("OpenAI request failed with status "+response.status);
       }
 
+      step="response";
       const aiResponse = (await response.json()) as {
+        status?: string;
+        incomplete_details?: {reason?:string};
         output?: Array<{
           type?: string;
           content?: Array<{ type?: string; text?: string }>;
         }>;
       };
 
+      if(aiResponse.status==="incomplete"){step="incomplete-response";throw new Error("AI response incomplete: "+aiResponse.incomplete_details?.reason);}
       const outputText =
         aiResponse.output
           ?.flatMap((item) => item.content ?? [])
@@ -368,6 +348,7 @@ ${JSON.stringify(results, null, 2)}
         .replace(/\`\`\`$/i, "")
         .trim();
 
+      step="validation";
       const parsed = JSON.parse(cleaned) as unknown;
       const candidates = validateCandidates(parsed, sourceIds, existingIds);
 
@@ -380,12 +361,12 @@ ${JSON.stringify(results, null, 2)}
       clearTimeout(timeout);
     }
   } catch (error) {
-    console.error("[opportunity-qualification] AI failure", error);
+    console.error("[opportunity-qualification] AI failure",step,error instanceof Error?error.name:"Unknown");
 
     return NextResponse.json(
       {
         error:
-          "AI qualification is temporarily unavailable. You can still review the live discovery signals manually.",
+          "AI qualification could not complete. You can retry or review the live signals manually. (Reference: "+step+")",
       },
       { status: 503 }
     );
