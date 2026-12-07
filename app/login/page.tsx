@@ -1,14 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/context/AuthContext";
 
 export default function LoginPage() {
   const router = useRouter();
   const { user, loading, signUp, signIn, signOut } = useAuth();
 
+  const [mode,setMode]=useState<"signin"|"signup">("signin");
+  const [confirmPassword,setConfirmPassword]=useState("");
+  useEffect(()=>{if(new URLSearchParams(window.location.search).get("mode")==="signup")setMode("signup");},[]);
+  function switchMode(next:"signin"|"signup"){if(next===mode)return;setMode(next);setPassword("");setConfirmPassword("");setMessage(null);}
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState<string | null>(null);
@@ -37,6 +42,7 @@ export default function LoginPage() {
     setMessage(null);
 
     if (!validateCredentials()) return;
+    if(password!==confirmPassword){setMessage("Passwords do not match.");return;}
 
     setSubmitting(true);
     const { error, requiresEmailConfirmation } = await signUp(
@@ -47,11 +53,10 @@ export default function LoginPage() {
     if (error) {
       setMessage(error);
     } else if (requiresEmailConfirmation) {
-      setMessage(
-        "Account created. Check your email and confirm your account before signing in."
-      );
+      setMode("signin");setPassword("");setConfirmPassword("");
+      setMessage("Account created. Check your email and confirm your account before signing in.");
     } else {
-      router.push("/");
+      router.push("/dashboard");
       router.refresh();
     }
 
@@ -77,11 +82,21 @@ export default function LoginPage() {
         setMessage(error);
       }
     } else {
-      router.push("/");
+      router.push("/dashboard");
       router.refresh();
     }
 
     setSubmitting(false);
+  }
+
+  async function handleReset() {
+    if (!email.trim()) { setMessage("Enter your email address first."); return; }
+    setSubmitting(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.origin + "/reset-password" });
+      setMessage(error ? "Unable to request a reset right now. Please try again later." : "If that email has an account, a password reset link has been sent.");
+    } catch { setMessage("Unable to request a reset right now. Please try again later."); }
+    finally { setSubmitting(false); }
   }
 
   async function handleSignOut() {
@@ -118,7 +133,7 @@ export default function LoginPage() {
             <p className="mt-2 text-sm text-slate-600">{user.email}</p>
           </div>
 
-          <Link href="/" className="mt-6 flex w-full justify-center rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700">
+          <Link href="/dashboard" className="mt-6 flex w-full justify-center rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700">
             Open dashboard
           </Link>
 
@@ -171,56 +186,22 @@ export default function LoginPage() {
           </div>
 
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-700">Secure access</p>
-          <h2 className="mt-2 text-3xl font-black tracking-tight text-slate-950">Sign in to your workspace</h2>
-          <p className="mt-2 text-sm leading-6 text-slate-500">Access saved opportunities and the project intelligence database.</p>
-
-          <div className="mt-8 space-y-5">
-            <label className="block">
-              <span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">Email</span>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleSignIn();
-                }}
-                autoComplete="email"
-                className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-100"
-                placeholder="you@example.com"
-              />
-            </label>
-
-            <label className="block">
-              <span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">Password</span>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleSignIn();
-                }}
-                autoComplete="current-password"
-                className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-100"
-                placeholder="Enter your password"
-              />
-            </label>
-
-            <button onClick={handleSignIn} disabled={submitting} className="w-full rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white shadow-sm shadow-blue-600/20 hover:bg-blue-700 disabled:opacity-50">
-              {submitting ? "Please wait…" : "Sign in"}
-            </button>
-
-            <div className="flex items-center gap-3">
-              <div className="h-px flex-1 bg-slate-200" />
-              <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">New user</span>
-              <div className="h-px flex-1 bg-slate-200" />
-            </div>
-
-            <button onClick={handleSignUp} disabled={submitting} className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50">
-              Create account
-            </button>
-
-            {message && <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">{message}</p>}
+          <div className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1" aria-label="Account access">
+            <button type="button" aria-pressed={mode==="signin"} disabled={submitting} onClick={()=>switchMode("signin")} className={"rounded-lg px-3 py-3 text-sm font-bold "+(mode==="signin"?"bg-white text-blue-700 shadow-sm":"text-slate-600 hover:text-slate-950")}>Sign in</button>
+            <button type="button" aria-pressed={mode==="signup"} disabled={submitting} onClick={()=>switchMode("signup")} className={"rounded-lg px-3 py-3 text-sm font-bold "+(mode==="signup"?"bg-white text-blue-700 shadow-sm":"text-slate-600 hover:text-slate-950")}>Create account</button>
           </div>
+          <h2 className="mt-6 text-3xl font-black tracking-tight text-slate-950">{mode==="signin"?"Sign in to your workspace":"Create your account"}</h2>
+          <p className="mt-2 text-sm leading-6 text-slate-500">{mode==="signin"?"Discover new projects, access opportunity intelligence, and manage your commercial pursuits.":"Register with your email address to access your opportunity workspace."}</p>
+          <form className="mt-7 space-y-5" onSubmit={e=>{e.preventDefault();if(!submitting)void(mode==="signin"?handleSignIn():handleSignUp())}}>
+            <label className="block"><span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">Email address</span><input type="email" required value={email} onChange={e=>setEmail(e.target.value)} autoComplete="email" className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-100" placeholder="you@example.com"/></label>
+            <label className="block"><span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">Password</span><input key={mode} type="password" required value={password} onChange={e=>setPassword(e.target.value)} autoComplete={mode==="signup"?"new-password":"current-password"} minLength={mode==="signup"?6:undefined} className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-100" placeholder={mode==="signup"?"Create a password":"Enter your password"}/>{mode==="signup"&&<span className="mt-2 block text-xs text-slate-500">At least 6 characters.</span>}</label>
+            {mode==="signup"&&<label className="block"><span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">Confirm password</span><input type="password" required value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} autoComplete="new-password" className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-100" placeholder="Re-enter your password"/></label>}
+            {mode==="signup"&&<p className="text-xs leading-5 text-slate-500">By creating an account you agree to the processing described in our <Link href="/privacy" className="text-blue-700 underline">privacy and data use notice</Link>. You may need to verify your email before signing in.</p>}
+            <button type="submit" disabled={submitting} className="w-full rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white shadow-sm shadow-blue-600/20 hover:bg-blue-700 disabled:opacity-50">{submitting?"Please wait…":mode==="signin"?"Sign in":"Create account"}</button>
+            {mode==="signin"&&<button type="button" onClick={handleReset} disabled={submitting} className="text-sm font-semibold text-blue-700 hover:underline disabled:opacity-50">Forgot password?</button>}
+            {message&&<p role="status" className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700">{message}</p>}
+            <Link href="/" className="block text-sm text-slate-500 hover:underline">Back to homepage</Link>
+          </form>
         </section>
       </div>
     </main>

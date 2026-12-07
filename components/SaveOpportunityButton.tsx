@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import {workspaceOwner} from "@/lib/workspace-owner";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/context/AuthContext";
 
@@ -21,9 +22,9 @@ export default function SaveOpportunityButton({ projectId }: Props) {
       return;
     }
 
-    const userId = user.id;
-
     async function checkSaved() {
+      let userId:string;
+      try{userId=await workspaceOwner()}catch{setLoading(false);return;}
       const { data, error } = await supabase
         .from("saved_opportunities")
         .select("id")
@@ -41,7 +42,8 @@ export default function SaveOpportunityButton({ projectId }: Props) {
   async function handleSave() {
     if (!user) return;
 
-    const userId = user.id;
+    let userId:string;
+    try{userId=await workspaceOwner()}catch{window.alert("Unable to resolve workspace membership.");return;}
     setSubmitting(true);
 
     if (saved) {

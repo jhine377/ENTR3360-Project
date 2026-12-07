@@ -1,0 +1,2 @@
+import {workspace,unauthorized,bad,result} from "@/lib/workspace-api";
+export async function POST(req:Request){const ctx=await workspace(req);if(!ctx)return unauthorized();const {source_id,target_id}=await req.json();if(typeof source_id!=="string"||typeof target_id!=="string"||source_id===target_id)return bad("Choose two different opportunities.");const {data,error}=await ctx.db.rpc("merge_discovery_reviews",{source_id,target_id});return result(data,error);}
