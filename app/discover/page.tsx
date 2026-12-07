@@ -134,6 +134,8 @@ export default function DiscoverPage() {
     decision: "Approved" | "Dismissed";
   }>>([]);
   const [existingOpportunities,setExistingOpportunities]=useState<Array<{id:string;project_name:string;company_name:string;location?:string;decision?:string;merged_into_review_id?:string|null;matched_project_id?:string|null}>>([]);
+  const [saving,setSaving]=useState<string|null>(null);
+  const [updated,setUpdated]=useState<Record<string,string>>({});
   const [reviewError, setReviewError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -185,10 +187,10 @@ export default function DiscoverPage() {
     }
 
     loadReviewDecisions();
-    Promise.all([api<typeof existingOpportunities>("projects"),api<typeof existingOpportunities>("reviews")]).then(([p,r])=>setExistingOpportunities([...p,...r.filter(x=>x.decision==="Approved"&&!x.merged_into_review_id&&!x.matched_project_id)])).catch(()=>{});
+    Promise.all([api<typeof existingOpportunities>("projects"),api<typeof existingOpportunities>("reviews")]).then(([p,r])=>setExistingOpportunities([...p.map(x=>({...x,id:"project:"+x.id})),...r.filter(x=>x.decision==="Approved"&&!x.merged_into_review_id&&!x.matched_project_id).map(x=>({...x,id:"review:"+x.id}))])).catch(()=>{});
   }, [session?.user?.id]);
 
-  async function runDiscovery(simulateFailure = false) {
+  async function runDiscovery() {
     if (!session?.access_token) return;
 
     setLoading(true);
@@ -201,9 +203,6 @@ export default function DiscoverPage() {
         method: "POST",
         headers: {
           Authorization: `Bearer ${session.access_token}`,
-          ...(simulateFailure
-            ? { "x-assignment-failure": "serper" }
-            : {}),
         },
       });
 
@@ -219,6 +218,8 @@ export default function DiscoverPage() {
       }
 
       setData(payload);
+      setLoading(false);
+      if(payload.results.length)await qualifyWithAI(payload.results);
     } catch {
       setError(
         "Live opportunity discovery is temporarily unavailable. Your existing opportunity data is still safe."
@@ -229,8 +230,8 @@ export default function DiscoverPage() {
     }
   }
 
-  async function qualifyWithAI(simulateFailure = false) {
-    if (!session?.access_token || !data?.results.length) return;
+  async function qualifyWithAI(results:DiscoveryResult[]) {
+    if (!session?.access_token || !results.length) return;
 
     setQualifying(true);
     setAiError(null);
@@ -241,9 +242,8 @@ export default function DiscoverPage() {
         headers: {
           Authorization: `Bearer ${session.access_token}`,
           "Content-Type": "application/json",
-          ...(simulateFailure ? { "x-assignment-failure": "ai" } : {}),
         },
-        body: JSON.stringify({ results: data.results }),
+        body: JSON.stringify({ results }),
       });
 
       const payload = (await response.json()) as QualificationResponse;
@@ -312,61 +312,36 @@ export default function DiscoverPage() {
       });
   }
 
+  function suggestedMatch(candidate:Candidate){
+    if(candidate.existing_match_id)return candidate.existing_match_id;
+    const matches=existingOpportunities.filter(x=>potentialMatch(x,candidate));
+    return matches.length===1?matches[0].id:undefined;
+  }
+  function matchHref(id:string){return "/opportunities/"+(id.startsWith("review:")?"discovery-"+id.slice(7):id.slice(8))}
   function decisionForCandidate(candidate: Candidate) {
-    const direct = reviewDecisions[candidateKey(candidate)];
-    if (direct) return direct;
-
-    const currentUrls = new Set(candidateSourceUrls(candidate));
-    const currentIds = new Set(candidate.supporting_source_ids);
-
-    const matched = reviewRows.find((row) => {
-      const sameCompany =
-        row.company_name.trim().toLowerCase() ===
-        candidate.company_name.trim().toLowerCase();
-
-      const urlOverlap = row.supporting_source_urls.some((url) =>
-        currentUrls.has(url)
-      );
-
-      const legacyIdOverlap = row.supporting_source_ids.some((id) =>
-        currentIds.has(id)
-      );
-
-      return sameCompany && row.location.trim().toLowerCase() === candidate.location.trim().toLowerCase() && (urlOverlap || (row.supporting_source_urls.length === 0 && legacyIdOverlap));
-    });
-
-    return matched?.decision;
+    const key=candidateKey(candidate);
+    if(updated[key])return "Approved";
+    const direct=reviewDecisions[key];
+    if(direct==="Dismissed")return direct;
+    const urls=candidateSourceUrls(candidate);
+    const row=reviewRows.find(r=>r.candidate_key===key);
+    return direct==="Approved"&&row&&urls.every(u=>row.supporting_source_urls.includes(u))?"Approved":undefined;
   }
 
-  async function saveDecision(
-    candidate: Candidate,
-    decision: "Approved" | "Dismissed"
-  ) {
-    if (!session?.user?.id) return;
-
-    setReviewError(null);
-    const key = candidateKey(candidate);
-    if(decision==="Approved"&&(candidate.existing_match_id||existingOpportunities.some(x=>potentialMatch(x,candidate)))){
-      const suggested=candidate.existing_match_id;
-      if(!window.confirm("Potential duplicate detected. Confirm only if you intend to review and consolidate this evidence with the existing opportunity."))return;
-      if(suggested) { /* The existing brief remains available for human comparison. */ }
-    }
-
-    try { await api("reviews","POST",{...candidate,candidate_key:key,supporting_source_urls:candidateSourceUrls(candidate),decision}); }
-    catch(e){setReviewError(e instanceof Error?e.message:"Unable to save review.");return;}
-
-    setReviewDecisions((current) => ({ ...current, [key]: decision }));
-    setReviewRows((current) => [
-      ...current.filter((row) => row.candidate_key !== key),
-      {
-        candidate_key: key,
-        company_name: candidate.company_name,
-        location: candidate.location,
-        supporting_source_ids: candidate.supporting_source_ids,
-        supporting_source_urls: candidateSourceUrls(candidate),
-        decision,
-      },
-    ]);
+  async function saveDecision(candidate:Candidate,decision:"Approved"|"Dismissed",target?:string){
+    if(!session?.user?.id||saving)return;
+    const key=candidateKey(candidate);
+    if(target&&!window.confirm("Confirm that this evidence refers to the same project. Existing project details and pursuit status will be retained."))return;
+    setSaving(key);setReviewError(null);
+    try{
+      const urls=candidateSourceUrls(candidate);
+      const saved=await api<{id:string}>("reviews","POST",{...candidate,candidate_key:key,supporting_source_urls:urls,decision,match_target:target});
+      if(target)setUpdated(old=>({...old,[key]:target}));
+      else if(decision==="Approved")setExistingOpportunities(old=>[...old.filter(x=>x.id!=="review:"+saved.id),{id:"review:"+saved.id,project_name:candidate.project_name,company_name:candidate.company_name,location:candidate.location,decision:"Approved"}]);
+      setReviewDecisions(old=>({...old,[key]:decision}));
+      setReviewRows(old=>[...old.filter(x=>x.candidate_key!==key),{candidate_key:key,company_name:candidate.company_name,location:candidate.location,supporting_source_ids:candidate.supporting_source_ids,supporting_source_urls:urls,decision}]);
+    }catch(e){setReviewError(e instanceof Error?e.message:"Unable to save review.")}
+    finally{setSaving(null)}
   }
 
   function evidenceLabel(source: DiscoveryResult) {
@@ -400,30 +375,29 @@ export default function DiscoverPage() {
                   Live market intelligence
                 </p>
                 <h1 className="mt-2 text-4xl font-black tracking-[-0.03em] text-slate-950">
-                  Opportunity discovery inbox
+                  Opportunity Discovery
                 </h1>
                 <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600">
-                  Scan focused external sources, then use AI to qualify which signals
-                  may represent real capital-project opportunities worth human review.
+                  Search public market sources and qualify potential capital projects for your review in one step.
                 </p>
               </div>
 
               <div className="flex flex-wrap gap-3">
-                {data && (
+                {data && aiError && (
                   <button
-                    onClick={() => qualifyWithAI(false)}
+                    onClick={() => qualifyWithAI(data.results)}
                     disabled={qualifying || loading}
                     className="rounded-xl border border-blue-200 bg-blue-50 px-5 py-3 text-sm font-bold text-blue-700 transition hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {qualifying ? "Qualifying signals…" : "Qualify with AI"}
+                    {qualifying ? "Qualifying signals…" : "Retry qualification"}
                   </button>
                 )}
                 <button
-                  onClick={() => runDiscovery(false)}
+                  onClick={() => runDiscovery()}
                   disabled={loading || qualifying || !session}
                   className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {loading ? "Scanning live sources…" : "Run discovery now"}
+                  {loading ? "Searching market sources…" : qualifying ? "Qualifying opportunities…" : "Discover opportunities"}
                 </button>
               </div>
             </div>
@@ -461,7 +435,7 @@ export default function DiscoverPage() {
                 Ready to scan for live opportunities
               </h2>
               <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-slate-500">
-                EPCMst will search focused capital-project lanes and return current
+                EPCMst will search focused market categories and return current
                 external evidence for AI qualification.
               </p>
             </div>
@@ -483,13 +457,13 @@ export default function DiscoverPage() {
               <div className="mb-6 grid gap-4 sm:grid-cols-3">
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                   <p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-400">
-                    Search lanes
+                    Market categories
                   </p>
                   <p className="mt-2 text-3xl font-black text-slate-950">{data.lane_count}</p>
                 </div>
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                   <p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-400">
-                    Unique signals
+                    Signals identified
                   </p>
                   <p className="mt-2 text-3xl font-black text-slate-950">{data.result_count}</p>
                 </div>
@@ -508,7 +482,7 @@ export default function DiscoverPage() {
                   <div className="flex flex-col justify-between gap-3 border-b border-blue-100 bg-blue-50/60 px-6 py-5 sm:flex-row sm:items-center">
                     <div>
                       <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">
-                        AI-qualified review queue
+                        Qualified opportunities
                       </p>
                       <h2 className="mt-1 text-2xl font-black text-slate-950">
                         {qualification.candidate_count} potential {qualification.candidate_count === 1 ? "opportunity" : "opportunities"} identified
@@ -560,7 +534,7 @@ export default function DiscoverPage() {
 
                           <div className="mt-5">
                             <p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-400">
-                              Why BD should care
+                              Commercial relevance
                             </p>
                             <p className="mt-2 text-sm leading-6 text-slate-700">
                               {candidate.why_it_matters}
@@ -600,32 +574,13 @@ export default function DiscoverPage() {
                             </div>
                           </div>
 
-                          {existingOpportunities.some(x=>potentialMatch(x,candidate))&&<p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">Potential duplicate: a similar opportunity exists. Review it before approval or consolidate the evidence in Opportunities.</p>}<div className="mt-5 flex gap-3 border-t border-slate-100 pt-4">
-                            {candidate.existing_match_id&&<div className="w-full rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><strong>Potential existing opportunity:</strong> {candidate.match_reason}<Link href={"/opportunities/"+(candidate.existing_match_id.startsWith("review:")?"discovery-"+candidate.existing_match_id.slice(7):candidate.existing_match_id.slice(8))} className="mt-2 block font-bold underline">Compare existing brief →</Link></div>}{decisionForCandidate(candidate) ? (
-                              <div className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
-                                <span className="text-sm font-bold text-slate-700">
-                                  {decisionForCandidate(candidate) === "Approved" ? "Added to Opportunities" : "Dismissed"}
-                                </span>
-                                {decisionForCandidate(candidate) === "Approved" ? <Link href="/opportunities" className="text-xs font-bold text-blue-700">View opportunities →</Link> : <button type="button" onClick={() => saveDecision(candidate, "Approved")} className="text-xs font-bold text-blue-700">Add to Opportunities</button>}
-                              </div>
-                            ) : (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => saveDecision(candidate, "Approved")}
-                                  className="flex-1 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-bold text-white"
-                                >
-                                  Add to Opportunities
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => saveDecision(candidate, "Dismissed")}
-                                  className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-600"
-                                >
-                                  Dismiss
-                                </button>
-                              </>
-                            )}
+                          {suggestedMatch(candidate)&&<div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><p className="font-bold">Potential existing opportunity</p><p className="mt-1">{candidate.match_reason??"A similar project is already in your portfolio. Confirm its identity before updating."}</p><Link href={matchHref(suggestedMatch(candidate)!)} target="_blank" rel="noreferrer" className="mt-2 inline-block font-bold underline">Compare existing intelligence brief ↗</Link></div>}
+                          <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4">
+                            {decisionForCandidate(candidate)==="Approved"?<div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-3 text-sm font-semibold text-slate-700"><span>{updated[candidateKey(candidate)]?"Intelligence updated":"Added to Opportunities"}</span><Link href={updated[candidateKey(candidate)]?matchHref(updated[candidateKey(candidate)]):"/opportunities"} className="text-blue-700">View opportunity →</Link></div>:<>
+                              <button type="button" disabled={!!saving} onClick={()=>saveDecision(candidate,"Approved",suggestedMatch(candidate))} className="flex-1 rounded-lg bg-slate-950 px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{saving===candidateKey(candidate)?"Saving…":suggestedMatch(candidate)?"Update existing opportunity":"Add to Opportunities"}</button>
+                              {suggestedMatch(candidate)&&<button type="button" disabled={!!saving} onClick={()=>{if(window.confirm("Confirm this is a distinct project, not the suggested match."))void saveDecision(candidate,"Approved")}} className="rounded-lg border border-slate-300 px-3 py-3 text-sm font-semibold text-slate-700">Add as separate</button>}
+                              <button type="button" disabled={!!saving||decisionForCandidate(candidate)==="Dismissed"} onClick={()=>saveDecision(candidate,"Dismissed")} className="rounded-lg border border-slate-300 px-4 py-3 text-sm font-bold text-slate-600 disabled:opacity-50">{decisionForCandidate(candidate)==="Dismissed"?"Dismissed":"Dismiss"}</button>
+                            </>}
                           </div>
                         </article>
                       ))}
@@ -645,17 +600,9 @@ export default function DiscoverPage() {
                 </div>
               )}
 
-              <div className="mb-4 flex items-center justify-between">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">
-                    Raw external evidence
-                  </p>
-                  <h2 className="mt-1 text-xl font-bold text-slate-950">
-                    Discovery signals
-                  </h2>
-                </div>
-              </div>
-
+              <details className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" open={!!aiError||undefined}>
+                <summary className="cursor-pointer font-bold text-blue-700">View supporting market intelligence ({data.result_count} sources)</summary>
+                <p className="my-4 text-sm text-slate-500">Browse the underlying search results by market category.</p>
               <div className="space-y-6">
                 {grouped.map(({ lane, items }) => (
                   <section
@@ -665,7 +612,7 @@ export default function DiscoverPage() {
                     <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5">
                       <div>
                         <p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-400">
-                          Discovery lane
+                          Market category
                         </p>
                         <h2 className="mt-1 text-xl font-bold text-slate-950">{lane}</h2>
                       </div>
@@ -676,7 +623,7 @@ export default function DiscoverPage() {
 
                     {items.length === 0 ? (
                       <div className="px-6 py-8 text-sm text-slate-400">
-                        No unique signals returned in this lane.
+                        No signals returned in this category.
                       </div>
                     ) : (
                       <div className="divide-y divide-slate-100">
@@ -725,6 +672,7 @@ export default function DiscoverPage() {
                   </section>
                 ))}
               </div>
+              </details>
             </>
           )}
         </div>
