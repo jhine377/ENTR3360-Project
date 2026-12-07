@@ -66,6 +66,8 @@ type Candidate = {
   why_it_matters: string;
   recommended_next_action: string;
   supporting_source_ids: string[];
+  existing_match_id?: string;
+  match_reason?: string;
 };
 
 type QualificationResponse = {
@@ -344,7 +346,7 @@ export default function DiscoverPage() {
 
     setReviewError(null);
     const key = candidateKey(candidate);
-    if(decision==="Approved"&&existingOpportunities.some(x=>potentialMatch(x,candidate))&&!window.confirm("A similar opportunity already exists. Add this intelligence for review? You can consolidate it in Opportunities."))return;
+    if(decision==="Approved"&&(candidate.existing_match_id||existingOpportunities.some(x=>potentialMatch(x,candidate)))&&!window.confirm("A similar opportunity already exists. Add this intelligence for review? You can consolidate it in Opportunities."))return;
 
     try { await api("reviews","POST",{...candidate,candidate_key:key,supporting_source_urls:candidateSourceUrls(candidate),decision}); }
     catch(e){setReviewError(e instanceof Error?e.message:"Unable to save review.");return;}
@@ -595,7 +597,7 @@ export default function DiscoverPage() {
                           </div>
 
                           {existingOpportunities.some(x=>potentialMatch(x,candidate))&&<p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">Potential duplicate: a similar opportunity exists. Review it before approval or consolidate the evidence in Opportunities.</p>}<div className="mt-5 flex gap-3 border-t border-slate-100 pt-4">
-                            {decisionForCandidate(candidate) ? (
+                            {candidate.existing_match_id&&<div className="w-full rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><strong>Potential existing opportunity:</strong> {candidate.match_reason}<Link href={"/opportunities/"+(candidate.existing_match_id.startsWith("review:")?"discovery-"+candidate.existing_match_id.slice(7):candidate.existing_match_id.slice(8))} className="mt-2 block font-bold underline">Compare existing brief →</Link></div>}{decisionForCandidate(candidate) ? (
                               <div className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
                                 <span className="text-sm font-bold text-slate-700">
                                   {decisionForCandidate(candidate) === "Approved" ? "Added to Opportunities" : "Dismissed"}
