@@ -346,7 +346,11 @@ export default function DiscoverPage() {
 
     setReviewError(null);
     const key = candidateKey(candidate);
-    if(decision==="Approved"&&(candidate.existing_match_id||existingOpportunities.some(x=>potentialMatch(x,candidate)))&&!window.confirm("A similar opportunity already exists. Add this intelligence for review? You can consolidate it in Opportunities."))return;
+    if(decision==="Approved"&&(candidate.existing_match_id||existingOpportunities.some(x=>potentialMatch(x,candidate)))){
+      const suggested=candidate.existing_match_id;
+      if(!window.confirm("Potential duplicate detected. Confirm only if you intend to review and consolidate this evidence with the existing opportunity."))return;
+      if(suggested) { /* The existing brief remains available for human comparison. */ }
+    }
 
     try { await api("reviews","POST",{...candidate,candidate_key:key,supporting_source_urls:candidateSourceUrls(candidate),decision}); }
     catch(e){setReviewError(e instanceof Error?e.message:"Unable to save review.");return;}
