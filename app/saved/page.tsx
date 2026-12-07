@@ -1,5 +1,7 @@
 "use client";
 
+
+import WorkspaceNav from "@/components/WorkspaceNav";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -145,22 +147,7 @@ export default function SavedOpportunitiesPage() {
   return (
     <RequireAuth>
       <main className="min-h-screen text-slate-900">
-        <header className="bg-slate-950 text-white">
-          <div className="mx-auto flex max-w-6xl items-center justify-between gap-6 px-6 py-4">
-            <Link href="/" className="flex items-center" aria-label="EPCMst Intelligence home">
-              <img
-                src="/epcmst-logo.png"
-                alt="EPCMst"
-                className="h-9 w-auto object-contain sm:h-10"
-              />
-            </Link>
-            <nav className="flex items-center gap-5 text-sm font-medium text-slate-300">
-              <Link href="/" className="hover:text-white">Dashboard</Link>
-              <Link href="/opportunities" className="hover:text-white">Opportunities</Link>
-              <Link href="/saved" className="text-white">Saved</Link>
-            </nav>
-          </div>
-        </header>
+        <WorkspaceNav />
 
         <section className="border-b border-slate-200 bg-white">
           <div className="mx-auto max-w-6xl px-6 py-9">

@@ -1,5 +1,7 @@
 "use client";
 
+
+import WorkspaceNav from "@/components/WorkspaceNav";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import RequireAuth from "@/components/RequireAuth";
@@ -403,24 +405,7 @@ export default function DiscoverPage() {
   return (
     <RequireAuth>
       <main className="min-h-screen text-slate-900">
-        <header className="bg-slate-950 text-white">
-          <div className="mx-auto flex max-w-7xl items-center justify-between gap-6 px-6 py-4">
-            <Link href="/" className="flex items-center" aria-label="EPCMst Intelligence home">
-              <img
-                src="/epcmst-logo.png"
-                alt="EPCMst"
-                className="h-9 w-auto object-contain sm:h-10"
-              />
-            </Link>
-
-            <nav className="flex items-center gap-5 text-sm font-medium text-slate-300">
-              <Link href="/" className="hover:text-white">Dashboard</Link>
-              <Link href="/discover" className="text-white">Discovery</Link>
-              <Link href="/opportunities" className="hover:text-white">Opportunities</Link>
-              <Link href="/saved" className="hidden hover:text-white sm:inline">Saved</Link>
-            </nav>
-          </div>
-        </header>
+        <WorkspaceNav />
 
         <section className="border-b border-slate-200 bg-white">
           <div className="mx-auto max-w-7xl px-6 py-10">
@@ -461,42 +446,6 @@ export default function DiscoverPage() {
         </section>
 
         <div className="mx-auto max-w-7xl px-6 py-8">
-          <div className="mb-6 rounded-2xl border border-slate-200 bg-slate-50 p-5">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p className="text-sm font-bold text-slate-900">
-                  Assignment 5 test mode
-                </p>
-                <p className="mt-1 text-sm text-slate-600">
-                  Discovery is manually triggered here for testing. The product design
-                  supports scheduled scans, with AI qualification and human review before
-                  any candidate becomes a tracked opportunity.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => runDiscovery(true)}
-                  disabled={loading || qualifying || !session}
-                  className="rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-50 disabled:opacity-50"
-                >
-                  Test API failure
-                </button>
-                <button
-                  type="button"
-                  onClick={() => qualifyWithAI(true)}
-                  disabled={!data || loading || qualifying}
-                  className="rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs font-bold text-amber-800 hover:bg-amber-50 disabled:opacity-50"
-                >
-                  Test AI failure
-                </button>
-                <span className="text-xs font-bold uppercase tracking-[0.14em] text-slate-400">
-                  API → AI → Human review
-                </span>
-              </div>
-            </div>
-          </div>
-
           {error && (
             <div className="mb-6 rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">
               <strong>Discovery unavailable:</strong> {error}

@@ -1,5 +1,7 @@
 "use client";
 
+
+import WorkspaceNav from "@/components/WorkspaceNav";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
@@ -325,27 +327,7 @@ export default function OpportunityBrief() {
   return (
     <RequireAuth>
       <main className="min-h-screen text-slate-900">
-        <header className="bg-slate-950 text-white">
-          <div className="mx-auto flex max-w-6xl items-center justify-between gap-6 px-6 py-4">
-            <Link href="/" className="flex items-center gap-4" aria-label="EPCMst Intelligence home">
-              <img
-                src="/epcmst-logo.png"
-                alt="EPCMst"
-                className="h-9 w-auto object-contain sm:h-10"
-              />
-              <span className="hidden border-l border-white/15 pl-4 text-xs font-bold uppercase tracking-[0.18em] text-slate-400 sm:inline">
-                Project Intelligence Brief
-              </span>
-            </Link>
-
-            <Link
-              href="/opportunities"
-              className="text-sm font-semibold text-slate-300 hover:text-white"
-            >
-              ← All opportunities
-            </Link>
-          </div>
-        </header>
+        <WorkspaceNav />
 
         <div className="mx-auto max-w-6xl px-6 py-8">
           {loading && (
@@ -817,7 +799,7 @@ export default function OpportunityBrief() {
                 </Link>
 
                 <Link
-                  href="/"
+                  href="/dashboard"
                   className="rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:border-slate-400 hover:bg-slate-50"
                 >
                   Dashboard

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/context/AuthContext";
 
 export default function LoginPage() {
@@ -51,7 +52,7 @@ export default function LoginPage() {
         "Account created. Check your email and confirm your account before signing in."
       );
     } else {
-      router.push("/");
+      router.push("/dashboard");
       router.refresh();
     }
 
@@ -77,11 +78,21 @@ export default function LoginPage() {
         setMessage(error);
       }
     } else {
-      router.push("/");
+      router.push("/dashboard");
       router.refresh();
     }
 
     setSubmitting(false);
+  }
+
+  async function handleReset() {
+    if (!email.trim()) { setMessage("Enter your email address first."); return; }
+    setSubmitting(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.origin + "/reset-password" });
+      setMessage(error ? "Unable to request a reset right now. Please try again later." : "If that email has an account, a password reset link has been sent.");
+    } catch { setMessage("Unable to request a reset right now. Please try again later."); }
+    finally { setSubmitting(false); }
   }
 
   async function handleSignOut() {
@@ -118,7 +129,7 @@ export default function LoginPage() {
             <p className="mt-2 text-sm text-slate-600">{user.email}</p>
           </div>
 
-          <Link href="/" className="mt-6 flex w-full justify-center rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700">
+          <Link href="/dashboard" className="mt-6 flex w-full justify-center rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700">
             Open dashboard
           </Link>
 
@@ -209,6 +220,7 @@ export default function LoginPage() {
               {submitting ? "Please wait…" : "Sign in"}
             </button>
 
+            <button type="button" onClick={handleReset} disabled={submitting} className="text-sm font-semibold text-blue-700 hover:underline disabled:opacity-50">Forgot password?</button>
             <div className="flex items-center gap-3">
               <div className="h-px flex-1 bg-slate-200" />
               <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">New user</span>
@@ -219,7 +231,9 @@ export default function LoginPage() {
               Create account
             </button>
 
-            {message && <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">{message}</p>}
+            {message && <p role="status" className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">{message}</p>}
+            <p className="text-xs text-slate-500">By creating an account you agree to the processing described in our <Link href="/privacy" className="text-blue-700 underline">privacy and data use notice</Link>.</p>
+            <Link href="/" className="text-sm text-slate-500 hover:underline">Back to homepage</Link>
           </div>
         </section>
       </div>
