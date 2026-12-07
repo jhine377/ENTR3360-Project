@@ -1,0 +1,2 @@
+import {workspace,unauthorized,bad,result,stages} from "@/lib/workspace-api";
+export async function GET(req:Request,{params}:{params:Promise<{id:string}>}){const ctx=await workspace(req);if(!ctx)return unauthorized();const {id}=await params;const {data,error}=await ctx.db.from("projects").select("*").eq("id",id).single();return result(data,error);}

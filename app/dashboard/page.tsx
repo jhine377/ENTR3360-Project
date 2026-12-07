@@ -44,7 +44,7 @@ export default function Home() {
 
     async function loadDashboard() {
       setLoading(true);
-      const [approved, tracked] = await Promise.all([supabase.from("discovery_candidate_reviews").select("id",{count:"exact",head:true}).eq("user_id",user!.id).eq("decision","Approved"),supabase.from("saved_opportunities").select("id",{count:"exact",head:true}).eq("user_id",user!.id)]);
+      const [approved, tracked] = await Promise.all([supabase.from("discovery_candidate_reviews").select("id",{count:"exact",head:true}).eq("user_id",user!.id).eq("decision","Approved").is("matched_project_id",null),supabase.from("saved_opportunities").select("id",{count:"exact",head:true}).eq("user_id",user!.id)]);
       setPipelineCount((approved.count ?? 0)+(tracked.count ?? 0));
       setError(null);
 
@@ -132,8 +132,8 @@ export default function Home() {
               </div>
 
               <div className="flex flex-wrap gap-3">
-                <Link href="/saved" className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:border-slate-400 hover:bg-slate-50">
-                  My Pipeline
+                <Link href="/opportunities" className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:border-slate-400 hover:bg-slate-50">
+                  Opportunities
                 </Link>
                 <Link href="/discover" className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-blue-600/20 hover:bg-blue-700">
                   Live discovery →
@@ -149,7 +149,7 @@ export default function Home() {
             <span className="whitespace-nowrap text-xs font-semibold uppercase tracking-wide text-amber-700">Not live market intelligence</span>
           </div>
 
-          <section className="mb-8 rounded-2xl border border-blue-100 bg-white p-6"><div className="flex flex-wrap items-center justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-widest text-blue-700">Your commercial workflow</p><h2 className="mt-2 text-2xl font-bold">{pipelineCount} tracked opportunities</h2><p className="mt-1 text-sm text-slate-600">Discover, qualify, approve and track opportunities in your personal pipeline.</p></div><Link href="/saved" className="rounded-lg bg-blue-700 px-5 py-3 text-sm font-bold text-white">Open My Pipeline →</Link></div></section>
+          <section className="mb-8 rounded-2xl border border-blue-100 bg-white p-6"><div className="flex flex-wrap items-center justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-widest text-blue-700">Your commercial workflow</p><h2 className="mt-2 text-2xl font-bold">{pipelineCount} tracked opportunities</h2><p className="mt-1 text-sm text-slate-600">Discover, qualify, approve and track opportunities in your opportunity workspace.</p></div><Link href="/opportunities" className="rounded-lg bg-blue-700 px-5 py-3 text-sm font-bold text-white">Open Opportunities →</Link></div></section>
           {loading && (
             <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-slate-500 shadow-sm">
               Loading opportunity intelligence…

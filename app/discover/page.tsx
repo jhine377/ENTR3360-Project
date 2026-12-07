@@ -3,6 +3,7 @@
 
 import WorkspaceNav from "@/components/WorkspaceNav";
 import Link from "next/link";
+import {api} from "@/lib/workspace-client";
 import { useEffect, useMemo, useState } from "react";
 import RequireAuth from "@/components/RequireAuth";
 import { useAuth } from "@/context/AuthContext";
@@ -341,34 +342,8 @@ export default function DiscoverPage() {
     setReviewError(null);
     const key = candidateKey(candidate);
 
-    const { error } = await supabase
-      .from("discovery_candidate_reviews")
-      .upsert(
-        {
-          user_id: session.user.id,
-          candidate_key: key,
-          project_name: candidate.project_name,
-          company_name: candidate.company_name,
-          location: candidate.location,
-          project_type: candidate.project_type,
-          likely_stage: candidate.likely_stage,
-          project_status: candidate.project_status,
-          confidence: candidate.confidence,
-          trigger_type: candidate.trigger_type,
-          why_it_matters: candidate.why_it_matters,
-          recommended_next_action: candidate.recommended_next_action,
-          supporting_source_ids: candidate.supporting_source_ids,
-          supporting_source_urls: candidateSourceUrls(candidate),
-          decision,
-          reviewed_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id,candidate_key" }
-      );
-
-    if (error) {
-      setReviewError(error.message);
-      return;
-    }
+    try { await api("reviews","POST",{...candidate,candidate_key:key,supporting_source_urls:candidateSourceUrls(candidate),decision}); }
+    catch(e){setReviewError(e instanceof Error?e.message:"Unable to save review.");return;}
 
     setReviewDecisions((current) => ({ ...current, [key]: decision }));
     setReviewRows((current) => [
@@ -619,9 +594,9 @@ export default function DiscoverPage() {
                             {decisionForCandidate(candidate) ? (
                               <div className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
                                 <span className="text-sm font-bold text-slate-700">
-                                  {decisionForCandidate(candidate) === "Approved" ? "In My Pipeline" : "Dismissed"}
+                                  {decisionForCandidate(candidate) === "Approved" ? "Added to Opportunities" : "Dismissed"}
                                 </span>
-                                {decisionForCandidate(candidate) === "Approved" ? <Link href="/saved" className="text-xs font-bold text-blue-700">View pipeline →</Link> : <button type="button" onClick={() => saveDecision(candidate, "Approved")} className="text-xs font-bold text-blue-700">Add to pipeline</button>}
+                                {decisionForCandidate(candidate) === "Approved" ? <Link href="/opportunities" className="text-xs font-bold text-blue-700">View opportunities →</Link> : <button type="button" onClick={() => saveDecision(candidate, "Approved")} className="text-xs font-bold text-blue-700">Add to Opportunities</button>}
                               </div>
                             ) : (
                               <>
@@ -630,7 +605,7 @@ export default function DiscoverPage() {
                                   onClick={() => saveDecision(candidate, "Approved")}
                                   className="flex-1 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-bold text-white"
                                 >
-                                  Add to My Pipeline
+                                  Add to Opportunities
                                 </button>
                                 <button
                                   type="button"
