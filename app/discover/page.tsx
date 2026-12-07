@@ -326,7 +326,7 @@ export default function DiscoverPage() {
         currentIds.has(id)
       );
 
-      return sameCompany && (urlOverlap || legacyIdOverlap);
+      return sameCompany && row.location.trim().toLowerCase() === candidate.location.trim().toLowerCase() && (urlOverlap || (row.supporting_source_urls.length === 0 && legacyIdOverlap));
     });
 
     return matched?.decision;
@@ -619,21 +619,9 @@ export default function DiscoverPage() {
                             {decisionForCandidate(candidate) ? (
                               <div className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
                                 <span className="text-sm font-bold text-slate-700">
-                                  {decisionForCandidate(candidate)}
+                                  {decisionForCandidate(candidate) === "Approved" ? "In My Pipeline" : "Dismissed"}
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setReviewDecisions((current) => {
-                                      const next = { ...current };
-                                      delete next[candidateKey(candidate)];
-                                      return next;
-                                    })
-                                  }
-                                  className="text-xs font-bold text-blue-700"
-                                >
-                                  Change
-                                </button>
+                                {decisionForCandidate(candidate) === "Approved" ? <Link href="/saved" className="text-xs font-bold text-blue-700">View pipeline →</Link> : <button type="button" onClick={() => saveDecision(candidate, "Approved")} className="text-xs font-bold text-blue-700">Add to pipeline</button>}
                               </div>
                             ) : (
                               <>
@@ -642,7 +630,7 @@ export default function DiscoverPage() {
                                   onClick={() => saveDecision(candidate, "Approved")}
                                   className="flex-1 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-bold text-white"
                                 >
-                                  Approve candidate
+                                  Add to My Pipeline
                                 </button>
                                 <button
                                   type="button"

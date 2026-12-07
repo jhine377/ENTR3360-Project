@@ -74,8 +74,11 @@ const pursuitStatusMeta: Record<
   },
 };
 
+type LiveCandidate = { id: string; project_name: string; company_name: string; location: string; project_type: string; likely_stage: string; confidence: string; project_status: string; why_it_matters: string; recommended_next_action: string; supporting_source_urls: string[]; pursuit_status: PursuitStatus; };
 export default function SavedOpportunitiesPage() {
   const { user } = useAuth();
+  const [live, setLive] = useState<LiveCandidate[]>([]);
+  const [liveError, setLiveError] = useState<string | null>(null);
   const [saved, setSaved] = useState<SavedOpportunity[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -121,6 +124,12 @@ export default function SavedOpportunitiesPage() {
     }
 
     loadSaved();
+    async function loadLive() {
+      const {data,error} = await supabase.from("discovery_candidate_reviews").select("id,project_name,company_name,location,project_type,likely_stage,confidence,project_status,why_it_matters,recommended_next_action,supporting_source_urls,pursuit_status").eq("user_id",userId).eq("decision","Approved").order("reviewed_at",{ascending:false});
+      if(error){setLiveError("Unable to load discovered opportunities: "+error.message);return}
+      setLiveError(null);setLive((data ?? []) as LiveCandidate[]);
+    }
+    loadLive();
   }, [user]);
 
   async function updatePursuitStatus(id: string, pursuit_status: PursuitStatus) {
@@ -144,6 +153,13 @@ export default function SavedOpportunitiesPage() {
     );
   }
 
+  async function updateLiveStatus(id:string,pursuit_status:PursuitStatus){
+    if(!user)return;
+    const {error}=await supabase.from("discovery_candidate_reviews").update({pursuit_status}).eq("id",id).eq("user_id",user.id).eq("decision","Approved");
+    if(error){setLiveError(error.message);return}
+    setLiveError(null);setLive(current=>current.map(item=>item.id===id?{...item,pursuit_status}:item));
+  }
+
   return (
     <RequireAuth>
       <main className="min-h-screen text-slate-900">
@@ -151,15 +167,23 @@ export default function SavedOpportunitiesPage() {
 
         <section className="border-b border-slate-200 bg-white">
           <div className="mx-auto max-w-6xl px-6 py-9">
-            <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-700">Personal watchlist</p>
-            <h1 className="mt-2 text-3xl font-black tracking-[-0.025em] text-slate-950 md:text-4xl">Saved opportunities</h1>
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-700">Commercial pursuit</p>
+            <h1 className="mt-2 text-3xl font-black tracking-[-0.025em] text-slate-950 md:text-4xl">My Pipeline</h1>
             <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600">
-              Keep priority projects close at hand. Saved records are tied to your authenticated account and persist in Supabase.
+              Review approved discoveries and tracked reference projects in one workspace. Move each opportunity through your pursuit stages.
             </p>
           </div>
         </section>
 
         <div className="mx-auto max-w-6xl px-6 py-8">
+          <div className="mb-6 flex flex-wrap gap-3"><Link href="/discover" className="rounded-lg bg-blue-700 px-5 py-3 text-sm font-bold text-white">Discover opportunities →</Link><Link href="/opportunities" className="rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700">Browse reference projects</Link></div>
+          <section className="mb-8">
+            <h2 className="text-xl font-bold">Approved discoveries ({live.length})</h2><p className="mt-1 text-sm text-slate-600">Live search candidates you chose to pursue. Verify the evidence before acting.</p>
+            {liveError && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">{liveError}</p>}
+            {!liveError && live.length===0 && <p className="mt-4 rounded-xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-600">Add an AI-qualified candidate from Discovery to start your pipeline.</p>}
+            <div className="mt-4 space-y-4">{live.map(item=><article key={item.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase text-blue-700">Live discovery · Human approved</p><h3 className="mt-2 text-lg font-bold">{item.project_name}</h3><p className="text-sm text-slate-600">{item.company_name} · {item.location}</p><p className="mt-2 text-xs font-semibold text-slate-500">{item.project_type} · {item.likely_stage} · {item.project_status} · {item.confidence} confidence</p></div><label className="text-xs font-bold text-slate-600">Pursuit stage<select value={item.pursuit_status} onChange={e=>updateLiveStatus(item.id,e.target.value as PursuitStatus)} className="mt-1 block rounded-lg border border-slate-300 bg-white p-2 text-sm">{pursuitStatuses.map(status=><option key={status}>{status}</option>)}</select></label></div><p className="mt-4 text-sm text-slate-700">{item.why_it_matters}</p><p className="mt-3 text-sm"><strong>Suggested next action:</strong> {item.recommended_next_action}</p><div className="mt-3 flex flex-wrap gap-3">{(item.supporting_source_urls ?? []).filter(url=>/^https?:\/\//i.test(url)).map((url,i)=><a key={url} href={url} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-blue-700 underline">Evidence {i+1} ↗</a>)}</div></article>)}</div>
+          </section>
+          <h2 className="mb-4 text-xl font-bold">Tracked reference projects</h2>
           {loading && (
             <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-slate-500 shadow-sm">
               Loading saved opportunities…
@@ -175,12 +199,12 @@ export default function SavedOpportunitiesPage() {
           {!loading && !error && saved.length === 0 && (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-blue-50 text-xl text-blue-700">☆</div>
-              <h2 className="mt-5 text-xl font-bold text-slate-950">No saved opportunities yet</h2>
+              <h2 className="mt-5 text-xl font-bold text-slate-950">No tracked reference projects yet</h2>
               <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">
                 Open a project intelligence brief and save the opportunities you want to revisit.
               </p>
               <Link href="/opportunities" className="mt-6 inline-flex rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-blue-600/20 hover:bg-blue-700">
-                Explore opportunities
+                Browse reference projects
               </Link>
             </div>
           )}
@@ -189,7 +213,7 @@ export default function SavedOpportunitiesPage() {
             <>
               <div className="mb-4 flex items-center justify-between">
                 <p className="text-sm font-semibold text-slate-500">{saved.length} saved {saved.length === 1 ? "project" : "projects"}</p>
-                <Link href="/opportunities" className="text-sm font-bold text-blue-700 hover:text-blue-800">Explore more →</Link>
+                <Link href="/opportunities" className="text-sm font-bold text-blue-700 hover:text-blue-800">Browse references →</Link>
               </div>
 
               <section className="space-y-4">
