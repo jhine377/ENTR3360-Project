@@ -108,80 +108,18 @@ export default function OpportunityBrief() {
         return;
       }
 
-      const { data: projectData, error: projectError } =
-        await supabase
-          .from("projects")
-          .select(
-            `
-            id,
-            project_name,
-            company_name,
-            country,
-            region,
-            project_type,
-            lifecycle_stage,
-            budget_status,
-            description,
-            data_origin
-          `
-          )
-          .eq("id", id)
-          .single();
-
-      if (projectError) {
-        setError(projectError.message);
-        setLoading(false);
-        return;
+      try {
+        const [projectData,signalData,contactData]=await Promise.all([
+          api<Project>("projects/"+encodeURIComponent(id)),
+          api<Signal[]>("signals?project_id="+encodeURIComponent(id)),
+          api<Contact[]>("contacts?project_id="+encodeURIComponent(id))
+        ]);
+        setProject(projectData);
+        setSignals(signalData??[]);
+        setContacts(contactData??[]);
+      } catch(e) {
+        setError(e instanceof Error?e.message:"Unable to load opportunity.");
       }
-
-      const { data: signalData, error: signalError } =
-        await supabase
-          .from("project_signals")
-          .select(
-            `
-            id,
-            signal_type,
-            signal_title,
-            signal_description,
-            signal_date,
-            source_type,
-            source_url
-          `
-          )
-          .eq("project_id", id)
-          .order("signal_date", { ascending: false });
-
-      if (signalError) {
-        setError(signalError.message);
-        setLoading(false);
-        return;
-      }
-
-      const { data: contactData, error: contactError } =
-        await supabase
-          .from("project_contacts")
-          .select(
-            `
-            id,
-            contact_name,
-            role_title,
-            organization,
-            involvement_status,
-            data_origin
-          `
-          )
-          .eq("project_id", id)
-          .order("contact_name", { ascending: true });
-
-      if (contactError) {
-        setError(contactError.message);
-        setLoading(false);
-        return;
-      }
-
-      setProject(projectData as Project);
-      setSignals((signalData as Signal[]) ?? []);
-      setContacts((contactData as Contact[]) ?? []);
       setLoading(false);
     }
 
@@ -390,8 +328,6 @@ export default function OpportunityBrief() {
 
           {!loading && !error && project && (
             <>
-              {!live&&enrichment.length>0&&<section className="mb-6 rounded-xl border border-blue-200 bg-white p-5"><h2 className="text-xl font-bold">Approved discovery intelligence</h2><p className="mt-1 text-xs text-slate-500">AI-assisted evidence confirmed for this project by an authorized workspace member; original facts are unchanged.</p>{enrichment.map(r=><div key={r.id} className="mt-4 border-t pt-4"><p className="text-sm">{r.why_it_matters}</p><p className="mt-2 text-sm"><strong>Suggested next action:</strong> {r.recommended_next_action}</p></div>)}<div className="mt-3 flex flex-wrap gap-3">{[...new Set(enrichment.flatMap(r=>r.supporting_source_urls??[]))].filter(url=>/^https?:\/\//i.test(url)&&!signals.some(s=>s.source_url===url)).map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer" className="text-sm text-blue-700 underline">New evidence {i+1} ↗</a>)}</div></section>}
-              <ProjectIntelligence key={id} id={project.id} kind={live?"review":"project"} existingUrls={[...enrichment.flatMap(r=>r.supporting_source_urls??[]),...signals.flatMap(s=>s.source_url?[s.source_url]:[])]} onAttached={()=>{if(!live){setRefreshIntelligence(x=>x+1);return;}api<ApprovedReview[]>("reviews").then(rows=>{const related=rows.filter(r=>r.decision==="Approved"&&(r.id===project.id||r.merged_into_review_id===project.id));setEnrichment(related);setSignals(related.map(r=>({id:r.id,signal_type:r.trigger_type,signal_title:r.project_name+" — "+(r.candidate_key?.startsWith("manual:")?"Manual entry":r.trigger_type),signal_description:r.why_it_matters,signal_date:r.reviewed_at.slice(0,10),source_type:r.candidate_key?.startsWith("manual:")?"Workspace member entry; date is entry date":"AI-assisted discovery; date is review date",source_url:null})));}).catch(()=>window.location.reload());}}/>
               {/* Dataset notice */}
               <div
                 className={`mb-7 rounded-xl border px-5 py-4 text-sm ${
@@ -461,6 +397,11 @@ export default function OpportunityBrief() {
                     </span>
                   ))}
                 </div>
+              </div>
+
+              <div className="mt-6">
+              {!live&&enrichment.length>0&&<section className="mb-6 rounded-xl border border-blue-200 bg-white p-5"><h2 className="text-xl font-bold">Approved discovery intelligence</h2><p className="mt-1 text-xs text-slate-500">AI-assisted evidence confirmed for this project by an authorized workspace member; original facts are unchanged.</p>{enrichment.map(r=><div key={r.id} className="mt-4 border-t pt-4"><p className="text-sm">{r.why_it_matters}</p><p className="mt-2 text-sm"><strong>Suggested next action:</strong> {r.recommended_next_action}</p></div>)}<div className="mt-3 flex flex-wrap gap-3">{[...new Set(enrichment.flatMap(r=>r.supporting_source_urls??[]))].filter(url=>/^https?:\/\//i.test(url)&&!signals.some(s=>s.source_url===url)).map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer" className="text-sm text-blue-700 underline">New evidence {i+1} ↗</a>)}</div></section>}
+              <ProjectIntelligence key={id} id={project.id} kind={live?"review":"project"} existingUrls={[...enrichment.flatMap(r=>r.supporting_source_urls??[]),...signals.flatMap(s=>s.source_url?[s.source_url]:[])]} onAttached={()=>{if(!live){setRefreshIntelligence(x=>x+1);return;}api<ApprovedReview[]>("reviews").then(rows=>{const related=rows.filter(r=>r.decision==="Approved"&&(r.id===project.id||r.merged_into_review_id===project.id));setEnrichment(related);setSignals(related.map(r=>({id:r.id,signal_type:r.trigger_type,signal_title:r.project_name+" — "+(r.candidate_key?.startsWith("manual:")?"Manual entry":r.trigger_type),signal_description:r.why_it_matters,signal_date:r.reviewed_at.slice(0,10),source_type:r.candidate_key?.startsWith("manual:")?"Workspace member entry; date is entry date":"AI-assisted discovery; date is review date",source_url:null})));}).catch(()=>window.location.reload());}}/>
               </div>
 
               {/* Lifecycle */}
