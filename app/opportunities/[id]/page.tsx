@@ -2,6 +2,7 @@
 
 
 import WorkspaceNav from "@/components/WorkspaceNav";
+import ProjectIntelligence from "@/components/ProjectIntelligence";
 import Link from "next/link";
 import {api} from "@/lib/workspace-client";
 import {workspaceOwner} from "@/lib/workspace-owner";
@@ -44,7 +45,7 @@ type Contact = {
   data_origin: string;
 };
 
-type ApprovedReview = { id:string; project_name:string; company_name:string; location:string; project_type:string; likely_stage:string; project_status:string; confidence:string; trigger_type:string; why_it_matters:string; recommended_next_action:string; supporting_source_urls:string[]; reviewed_at:string; decision:string; matched_project_id:string|null; merged_into_review_id:string|null; pursuit_status:string };
+type ApprovedReview = { id:string; candidate_key:string; project_name:string; company_name:string; location:string; project_type:string; likely_stage:string; project_status:string; confidence:string; trigger_type:string; why_it_matters:string; recommended_next_action:string; supporting_source_urls:string[]; reviewed_at:string; decision:string; matched_project_id:string|null; merged_into_review_id:string|null; pursuit_status:string };
 const pursuitStages=["Saved","Monitoring","Researching","Outreach","Active Pursuit"];
 const lifecycleStages = [
   "Discovery",
@@ -63,8 +64,9 @@ export default function OpportunityBrief() {
 
   const { user } = useAuth();
 
-  const [enrichment,setEnrichment]=useState<Array<{id:string;why_it_matters:string;recommended_next_action:string;supporting_source_urls:string[];reviewed_at:string}>>([]);
-  useEffect(()=>{if(!user||!id||id.startsWith("discovery-"))return;api<Array<{id:string;decision:string;matched_project_id:string;why_it_matters:string;recommended_next_action:string;supporting_source_urls:string[];reviewed_at:string}>>("reviews").then(rows=>setEnrichment(rows.filter(r=>r.decision==="Approved"&&r.matched_project_id===id))).catch(()=>setEnrichment([]))},[user,id]);
+  const [refreshIntelligence,setRefreshIntelligence]=useState(0);
+  const [enrichment,setEnrichment]=useState<Array<{id:string;candidate_key?:string;why_it_matters:string;recommended_next_action:string;supporting_source_urls:string[];reviewed_at:string}>>([]);
+  useEffect(()=>{if(!user||!id||id.startsWith("discovery-"))return;api<Array<{id:string;decision:string;matched_project_id:string;why_it_matters:string;recommended_next_action:string;supporting_source_urls:string[];reviewed_at:string}>>("reviews").then(rows=>setEnrichment(rows.filter(r=>r.decision==="Approved"&&r.matched_project_id===id))).catch(()=>setEnrichment([]))},[user,id,refreshIntelligence]);
   const [live,setLive]=useState<ApprovedReview|null>(null);
   const [stageError,setStageError]=useState("");
   const [stageBusy,setStageBusy]=useState(false);
@@ -98,88 +100,26 @@ export default function OpportunityBrief() {
           if(review.merged_into_review_id){window.location.replace("/opportunities/discovery-"+review.merged_into_review_id);return}
           const related=[review,...rows.filter(r=>r.decision==="Approved"&&r.merged_into_review_id===review.id)];
           setLive(review);
-          setProject({id:review.id,project_name:review.project_name,company_name:review.company_name,region:review.location,country:"",project_type:review.project_type,lifecycle_stage:review.likely_stage==="Construction"?"Execution":review.likely_stage,budget_status:"Not confirmed",description:review.why_it_matters,data_origin:"Approved Discovery"});
-          setSignals(related.map(r=>({id:r.id,signal_type:r.trigger_type,signal_title:r.project_name+" — "+r.trigger_type,signal_description:r.why_it_matters,signal_date:r.reviewed_at.slice(0,10),source_type:"AI-assisted discovery; date is review date",source_url:null})));
+          setProject({id:review.id,project_name:review.project_name,company_name:review.company_name,region:review.location,country:"",project_type:review.project_type,lifecycle_stage:review.likely_stage==="Construction"?"Execution":review.likely_stage,budget_status:"Not confirmed",description:review.why_it_matters,data_origin:review.candidate_key?.startsWith("manual:")?"Manual Entry":"Approved Discovery"});
+          setSignals(related.map(r=>({id:r.id,signal_type:r.trigger_type,signal_title:r.project_name+" — "+(r.candidate_key?.startsWith("manual:")?"Manual entry":r.trigger_type),signal_description:r.why_it_matters,signal_date:r.reviewed_at.slice(0,10),source_type:r.candidate_key?.startsWith("manual:")?"Workspace member entry; date is entry date":"AI-assisted discovery; date is review date",source_url:null})));
           setEnrichment(related);
         }catch(e){setError(e instanceof Error?e.message:"Unable to load approved discovery.")}
         finally{setLoading(false)}
         return;
       }
 
-      const { data: projectData, error: projectError } =
-        await supabase
-          .from("projects")
-          .select(
-            `
-            id,
-            project_name,
-            company_name,
-            country,
-            region,
-            project_type,
-            lifecycle_stage,
-            budget_status,
-            description,
-            data_origin
-          `
-          )
-          .eq("id", id)
-          .single();
-
-      if (projectError) {
-        setError(projectError.message);
-        setLoading(false);
-        return;
+      try {
+        const [projectData,signalData,contactData]=await Promise.all([
+          api<Project>("projects/"+encodeURIComponent(id)),
+          api<Signal[]>("signals?project_id="+encodeURIComponent(id)),
+          api<Contact[]>("contacts?project_id="+encodeURIComponent(id))
+        ]);
+        setProject(projectData);
+        setSignals(signalData??[]);
+        setContacts(contactData??[]);
+      } catch(e) {
+        setError(e instanceof Error?e.message:"Unable to load opportunity.");
       }
-
-      const { data: signalData, error: signalError } =
-        await supabase
-          .from("project_signals")
-          .select(
-            `
-            id,
-            signal_type,
-            signal_title,
-            signal_description,
-            signal_date,
-            source_type,
-            source_url
-          `
-          )
-          .eq("project_id", id)
-          .order("signal_date", { ascending: false });
-
-      if (signalError) {
-        setError(signalError.message);
-        setLoading(false);
-        return;
-      }
-
-      const { data: contactData, error: contactError } =
-        await supabase
-          .from("project_contacts")
-          .select(
-            `
-            id,
-            contact_name,
-            role_title,
-            organization,
-            involvement_status,
-            data_origin
-          `
-          )
-          .eq("project_id", id)
-          .order("contact_name", { ascending: true });
-
-      if (contactError) {
-        setError(contactError.message);
-        setLoading(false);
-        return;
-      }
-
-      setProject(projectData as Project);
-      setSignals((signalData as Signal[]) ?? []);
-      setContacts((contactData as Contact[]) ?? []);
       setLoading(false);
     }
 
@@ -388,7 +328,6 @@ export default function OpportunityBrief() {
 
           {!loading && !error && project && (
             <>
-              {!live&&enrichment.length>0&&<section className="mb-6 rounded-xl border border-blue-200 bg-white p-5"><h2 className="text-xl font-bold">Approved discovery intelligence</h2><p className="mt-1 text-xs text-slate-500">AI-assisted evidence confirmed for this project by an authorized workspace member; original facts are unchanged.</p>{enrichment.map(r=><div key={r.id} className="mt-4 border-t pt-4"><p className="text-sm">{r.why_it_matters}</p><p className="mt-2 text-sm"><strong>Suggested next action:</strong> {r.recommended_next_action}</p></div>)}<div className="mt-3 flex flex-wrap gap-3">{[...new Set(enrichment.flatMap(r=>r.supporting_source_urls??[]))].filter(url=>/^https?:\/\//i.test(url)&&!signals.some(s=>s.source_url===url)).map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer" className="text-sm text-blue-700 underline">New evidence {i+1} ↗</a>)}</div></section>}
               {/* Dataset notice */}
               <div
                 className={`mb-7 rounded-xl border px-5 py-4 text-sm ${
@@ -398,11 +337,11 @@ export default function OpportunityBrief() {
                 }`}
               >
                 <strong>
-                  {live ? "Approved live discovery:" : project.data_origin === "Public Reference"
+                  {live ? (project.data_origin==="Manual Entry"?"Manually added opportunity:":"Approved live discovery:") : project.data_origin === "Public Reference"
                     ? "Public reference project:"
                     : "Synthetic demonstration project:"}
                 </strong>{" "}
-                {live ? "AI-assisted interpretation of public search evidence, approved within your workspace. Verify project details against the original sources before outreach." : project.data_origin === "Public Reference"
+                {live ? (project.data_origin==="Manual Entry"?"Recorded by a workspace member. Details are unverified; supporting public evidence may be attached through Discovery.":"AI-assisted interpretation of public search evidence, approved within your workspace. Verify project details against the original sources before outreach.") : project.data_origin === "Public Reference"
                   ? "This reference record is a starting point for research; approved discovery updates are shown separately."
                   : "This record was created for demonstration and testing. Names, project details, and associated synthetic personnel should not be treated as live market intelligence."}
               </div>
@@ -423,7 +362,7 @@ export default function OpportunityBrief() {
                             : "bg-slate-100 text-slate-600"
                         }`}
                       >
-                        {live ? "Approved Discovery" : project.data_origin === "Public Reference"
+                        {live ? (project.data_origin==="Manual Entry"?"Manual Entry":"Approved Discovery") : project.data_origin === "Public Reference"
                           ? "Public Reference"
                           : "Synthetic Demo"}
                       </span>
@@ -445,7 +384,7 @@ export default function OpportunityBrief() {
                 <div className="mt-6 flex flex-wrap gap-2 text-sm">
                   {[
                     [project.region,project.country].filter(Boolean).join(", "),
-                    ...(live ? ["AI-assessed status: "+live.project_status,"AI confidence: "+live.confidence] : []),
+                    ...(live && project.data_origin!=="Manual Entry" ? ["AI-assessed status: "+live.project_status,"AI confidence: "+live.confidence] : []),
                     project.project_type,
                     project.lifecycle_stage,
                     `Budget: ${project.budget_status}`,
@@ -458,6 +397,11 @@ export default function OpportunityBrief() {
                     </span>
                   ))}
                 </div>
+              </div>
+
+              <div className="mt-6">
+              {!live&&enrichment.length>0&&<section className="mb-6 rounded-xl border border-blue-200 bg-white p-5"><h2 className="text-xl font-bold">Approved discovery intelligence</h2><p className="mt-1 text-xs text-slate-500">AI-assisted evidence confirmed for this project by an authorized workspace member; original facts are unchanged.</p>{enrichment.map(r=><div key={r.id} className="mt-4 border-t pt-4"><p className="text-sm">{r.why_it_matters}</p><p className="mt-2 text-sm"><strong>Suggested next action:</strong> {r.recommended_next_action}</p></div>)}<div className="mt-3 flex flex-wrap gap-3">{[...new Set(enrichment.flatMap(r=>r.supporting_source_urls??[]))].filter(url=>/^https?:\/\//i.test(url)&&!signals.some(s=>s.source_url===url)).map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer" className="text-sm text-blue-700 underline">New evidence {i+1} ↗</a>)}</div></section>}
+              <ProjectIntelligence key={id} id={project.id} kind={live?"review":"project"} existingUrls={[...enrichment.flatMap(r=>r.supporting_source_urls??[]),...signals.flatMap(s=>s.source_url?[s.source_url]:[])]} onAttached={()=>{if(!live){setRefreshIntelligence(x=>x+1);return;}api<ApprovedReview[]>("reviews").then(rows=>{const related=rows.filter(r=>r.decision==="Approved"&&(r.id===project.id||r.merged_into_review_id===project.id));setEnrichment(related);setSignals(related.map(r=>({id:r.id,signal_type:r.trigger_type,signal_title:r.project_name+" — "+(r.candidate_key?.startsWith("manual:")?"Manual entry":r.trigger_type),signal_description:r.why_it_matters,signal_date:r.reviewed_at.slice(0,10),source_type:r.candidate_key?.startsWith("manual:")?"Workspace member entry; date is entry date":"AI-assisted discovery; date is review date",source_url:null})));}).catch(()=>window.location.reload());}}/>
               </div>
 
               {/* Lifecycle */}
@@ -555,7 +499,7 @@ export default function OpportunityBrief() {
                       </h2>
 
                       <p className="mt-2 text-sm text-slate-600">
-                        {live?"Approved AI-assisted interpretations of public evidence. Dates indicate when reviewed, not when the event occurred.":"Signals collected for this project from the project intelligence database."}
+                        {live?"Workspace entries and approved public evidence. Dates indicate when recorded or reviewed, not when the event occurred.":"Signals collected for this project from the project intelligence database."}
                       </p>
                     </div>
 
@@ -608,7 +552,7 @@ export default function OpportunityBrief() {
                       this opportunity.
                     </p>
                   )}
-                  {live&&<div className="mt-5 border-t border-slate-200 pt-4"><h3 className="font-bold text-slate-900">Supporting sources</h3><div className="mt-3 flex flex-col gap-2">{[...new Set(enrichment.flatMap(r=>r.supporting_source_urls??[]))].filter(url=>/^https?:\/\//i.test(url)).map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer" className="break-all text-sm font-semibold text-blue-700 underline">Source {i+1} · {url}</a>)}</div></div>}
+                  {live&&<div className="mt-5 border-t border-slate-200 pt-4"><h3 className="font-bold text-slate-900">Supporting sources</h3>{!enrichment.some(r=>r.supporting_source_urls?.length)&&<p className="mt-2 text-sm text-slate-500">No public source attached yet. Use Discovery to find supporting evidence.</p>}<div className="mt-3 flex flex-col gap-2">{[...new Set(enrichment.flatMap(r=>r.supporting_source_urls??[]))].filter(url=>/^https?:\/\//i.test(url)).map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer" className="break-all text-sm font-semibold text-blue-700 underline">Source {i+1} · {url}</a>)}</div></div>}
                 </section>
 
                 {/* Readiness */}
@@ -810,7 +754,7 @@ export default function OpportunityBrief() {
                   and source information.
                 </p>
 
-                {live?<div className="mt-4 space-y-3">{enrichment.map(r=><div key={r.id} className="rounded-xl bg-blue-50 p-4"><p className="text-xs font-bold uppercase text-blue-700">AI-suggested commercial action</p><p className="mt-2 text-sm text-slate-700">{r.recommended_next_action}</p></div>)}</div>:<p className="mt-3 text-sm leading-7 text-slate-700">Use Discovery to find public signals and attach approved evidence to this project. Automated monitoring and verified stakeholder identification remain future improvements.</p>}
+                {live?<div className="mt-4 space-y-3">{enrichment.map(r=><div key={r.id} className="rounded-xl bg-blue-50 p-4"><p className="text-xs font-bold uppercase text-blue-700">{r.candidate_key?.startsWith("manual:")?"Research next step":"AI-suggested commercial action"}</p><p className="mt-2 text-sm text-slate-700">{r.recommended_next_action}</p></div>)}</div>:<p className="mt-3 text-sm leading-7 text-slate-700">Use Discovery to find public signals and attach approved evidence to this project. Automated monitoring and verified stakeholder identification remain future improvements.</p>}
               </section>
 
               {/* Navigation */}
