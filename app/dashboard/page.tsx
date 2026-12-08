@@ -28,7 +28,7 @@ type Signal = {
 };
 
 type ProjectWithSignal = Project & {latest_signal:string;href:string;pursuit_status:string;reviewed_at:string;next_action?:string};
-type Review={id:string;project_name:string;company_name:string;location:string;project_type:string;likely_stage:string;project_status:string;decision:string;matched_project_id:string|null;merged_into_review_id:string|null;pursuit_status:string;reviewed_at:string;trigger_type:string;recommended_next_action:string};
+type Review={id:string;candidate_key:string;project_name:string;company_name:string;location:string;project_type:string;likely_stage:string;project_status:string;decision:string;matched_project_id:string|null;merged_into_review_id:string|null;pursuit_status:string;reviewed_at:string;trigger_type:string;recommended_next_action:string};
 type Pursuit={project_id:string;pursuit_status:string};
 
 export default function Home() {
@@ -51,7 +51,7 @@ export default function Home() {
         const approved=r.filter(x=>x.decision==="Approved");
         const roots=approved.filter(x=>!x.matched_project_id&&!x.merged_into_review_id);
         setReviews(approved);setReferenceCount(p.length);setSignals(s);
-        setProjects([...p.map(x=>({...x,latest_signal:s.find(y=>y.project_id===x.id)?.signal_title??"No signal recorded",href:"/opportunities/"+x.id,pursuit_status:t.find(y=>y.project_id===x.id)?.pursuit_status??"Not pursuing",reviewed_at:""})),...roots.map(x=>({id:x.id,project_name:x.project_name,company_name:x.company_name,region:x.location,country:"",project_type:x.project_type,lifecycle_stage:x.likely_stage,budget_status:"Not confirmed",data_origin:"Approved Discovery",latest_signal:x.trigger_type,href:"/opportunities/discovery-"+x.id,pursuit_status:x.pursuit_status,reviewed_at:x.reviewed_at,next_action:x.recommended_next_action}))]);
+        setProjects([...p.map(x=>({...x,latest_signal:s.find(y=>y.project_id===x.id)?.signal_title??"No signal recorded",href:"/opportunities/"+x.id,pursuit_status:t.find(y=>y.project_id===x.id)?.pursuit_status??"Not pursuing",reviewed_at:""})),...roots.map(x=>({id:x.id,project_name:x.project_name,company_name:x.company_name,region:x.location,country:"",project_type:x.project_type,lifecycle_stage:x.likely_stage,budget_status:"Not confirmed",data_origin:x.candidate_key?.startsWith("manual:")?"Manual Entry":"Approved Discovery",latest_signal:x.candidate_key?.startsWith("manual:")?"Manual entry":x.trigger_type,href:"/opportunities/discovery-"+x.id,pursuit_status:x.pursuit_status,reviewed_at:x.reviewed_at,next_action:x.recommended_next_action}))]);
       } catch(e){setError(e instanceof Error?e.message:"Unable to load opportunities.");}
       finally{setLoading(false);}
     }
@@ -67,7 +67,7 @@ export default function Home() {
       { label: "Total opportunities", value: projects.length, note: "Unique project records" },
       { label: "Early stage", value: projects.filter(p=>earlyStages.includes(p.lifecycle_stage)).length, note: "Before procurement" },
       { label: "My pursuits", value: projects.filter(p=>p.pursuit_status!=="Not pursuing").length, note: "Personally tracked" },
-      { label: "New discoveries", value: projects.filter(p=>p.data_origin==="Approved Discovery").length, note: "Standalone approved projects" },
+      { label: "New discoveries", value: projects.filter(p=>p.data_origin==="Approved Discovery").length, note: "Standalone approved discoveries" },
     ];
   }, [projects]);
   const featuredProjects=useMemo(()=>{
@@ -197,7 +197,7 @@ export default function Home() {
                   <h2 className="mt-2 text-2xl font-bold">Your pursuit breakdown</h2>
                   <p className="mt-2 text-sm text-slate-300">Track the progress of your opportunities.</p>
                   <div className="mt-6 space-y-4">{["Saved","Monitoring","Researching","Outreach","Active Pursuit"].map(status=>{const count=pursued.filter(p=>p.pursuit_status===status).length;return <div key={status}><div className="flex justify-between text-sm"><span>{status}</span><span className="font-bold">{count}</span></div><div className="mt-2 h-2 rounded-full bg-white/10"><div className="h-2 rounded-full bg-blue-400" style={{width:(pursued.length?count/pursued.length*100:0)+"%"}}/></div></div>})}</div>
-                  <div className="mt-6 border-t border-white/15 pt-4 text-sm text-slate-300"><p>{signals.length} recorded project signals</p><p className="mt-2">{reviews.length} approved discovery reviews across {live.length} standalone discoveries and attached intelligence</p></div>
+                  <div className="mt-6 border-t border-white/15 pt-4 text-sm text-slate-300"><p>{signals.length} recorded project signals</p><p className="mt-2">{reviews.filter(r=>!r.candidate_key?.startsWith("manual:")).length} approved discovery reviews across {live.length} standalone discoveries and attached intelligence</p></div>
                 </section>
               </div>
 
